@@ -1,14 +1,17 @@
 import React, { useState } from 'react';
-import { Bell, BellOff, Send, Clock } from 'lucide-react';
+import { Bell, BellOff, Send, Clock, Tag } from 'lucide-react';
 import type { VocabularyWord } from '../types';
 import { formatCountdownSeconds } from '../services/notifications';
 
 interface ReminderControlsProps {
   remindersActive: boolean;
-  onStartReminders: () => Promise<void>;
+  onStartReminders: () => void;
+  onChangeWords: () => void;
   onStopReminders: () => void;
   onTestNotification: () => Promise<void>;
   words: VocabularyWord[];
+  reminderPoolCount: number;
+  selectedSectionsSummary: string;
   intervalMinutes: number;
   onChangeInterval: (minutes: number) => void;
   secondsRemaining: number | null;
@@ -19,14 +22,18 @@ const PRESET_INTERVALS = [1, 2, 3, 5, 10, 15, 30];
 export const ReminderControls: React.FC<ReminderControlsProps> = ({
   remindersActive,
   onStartReminders,
+  onChangeWords,
   onStopReminders,
   onTestNotification,
   words,
+  reminderPoolCount,
+  selectedSectionsSummary,
   intervalMinutes,
   onChangeInterval,
   secondsRemaining,
 }) => {
-  const hasWords = words.length > 0;
+  const hasAnySavedWords = words.length > 0;
+  const hasTestWords = reminderPoolCount > 0;
   const [customInput, setCustomInput] = useState(String(intervalMinutes));
 
   const handleCustomChange = (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -44,12 +51,12 @@ export const ReminderControls: React.FC<ReminderControlsProps> = ({
   };
 
   return (
-    <div className="bg-white dark:bg-[#1B1D25] rounded-2xl shadow-card border border-slate-300 dark:border-[#3E4452] p-4 sm:p-5 transition-colors">
+    <div className="bg-[var(--voco-bg-card)] rounded-2xl shadow-card border border-[var(--voco-border)] p-4 sm:p-5 transition-colors">
       {/* ─── Top Header: Heading + Status + Actions ─── */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
         {/* Left: Heading & Status Badge */}
         <div className="flex items-center flex-wrap gap-2">
-          <h2 className="text-sm font-bold text-slate-900 dark:text-zinc-100 tracking-tight">
+          <h2 className="text-sm font-bold text-[var(--voco-text-primary)] tracking-tight">
             Practice Reminders
           </h2>
 
@@ -57,8 +64,8 @@ export const ReminderControls: React.FC<ReminderControlsProps> = ({
           <span
             className={`text-[11px] px-2.5 py-0.5 rounded-full font-semibold inline-flex items-center gap-1.5 transition-colors ${
               remindersActive
-                ? 'bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-[#28C995] border border-emerald-300 dark:border-emerald-800/80'
-                : 'bg-slate-100 dark:bg-[#15171E] text-slate-600 dark:text-[#A5A8B5] border border-slate-300 dark:border-[#3E4452]'
+                ? 'bg-emerald-500/15 text-emerald-600 dark:text-[#28C995] border border-emerald-500/35'
+                : 'bg-[var(--voco-bg-surface)] text-[var(--voco-text-secondary)] border border-[var(--voco-border)]'
             }`}
           >
             {remindersActive ? (
@@ -78,20 +85,22 @@ export const ReminderControls: React.FC<ReminderControlsProps> = ({
             <button
               type="button"
               onClick={onStopReminders}
-              className="inline-flex items-center px-3.5 py-1.5 border border-slate-300 dark:border-[#3E4452] hover:bg-slate-50 dark:hover:bg-[#222530] text-slate-700 dark:text-[#F1F1F5] text-xs font-semibold rounded-xl transition-all shadow-xs"
+              data-testid="reminders-stop-button"
+              className="inline-flex items-center justify-center min-h-[44px] px-4 py-2 border border-[var(--voco-border)] bg-[var(--voco-bg-surface)] hover:bg-[var(--voco-bg-surface-hover)] text-[var(--voco-text-primary)] text-xs font-semibold rounded-xl transition-all shadow-xs"
             >
-              <BellOff className="w-3.5 h-3.5 mr-1 text-slate-500 dark:text-zinc-400" />
+              <BellOff className="w-3.5 h-3.5 mr-1.5 text-[var(--voco-text-muted)]" />
               <span>Stop</span>
             </button>
           ) : (
             <button
               type="button"
               onClick={onStartReminders}
-              disabled={!hasWords}
-              className="inline-flex items-center px-4 py-1.5 bg-[#6554F5] hover:bg-[#5243E4] active:bg-[#4334D0] disabled:bg-slate-200 disabled:dark:bg-zinc-800 disabled:text-slate-400 disabled:dark:text-zinc-600 disabled:cursor-not-allowed text-white text-xs font-semibold rounded-xl transition-all shadow-xs"
-              title={!hasWords ? 'Save at least one word first' : `Start ${intervalMinutes}-min reminders`}
+              disabled={!hasAnySavedWords}
+              data-testid="reminders-start-button"
+              className="inline-flex items-center justify-center min-h-[44px] px-4 py-2 bg-[var(--voco-accent)] hover:bg-[var(--voco-accent-hover)] disabled:opacity-45 disabled:cursor-not-allowed text-white text-xs font-semibold rounded-xl transition-all shadow-xs"
+              title={!hasAnySavedWords ? 'Save at least one word first' : 'Choose sections and start reminders'}
             >
-              <Bell className="w-3.5 h-3.5 mr-1" />
+              <Bell className="w-3.5 h-3.5 mr-1.5" />
               <span>Start</span>
             </button>
           )}
@@ -99,11 +108,16 @@ export const ReminderControls: React.FC<ReminderControlsProps> = ({
           <button
             type="button"
             onClick={onTestNotification}
-            disabled={!hasWords}
-            className="inline-flex items-center px-3.5 py-1.5 border border-slate-300 dark:border-[#3E4452] hover:bg-slate-50 dark:hover:bg-[#222530] disabled:opacity-40 disabled:cursor-not-allowed text-slate-700 dark:text-[#F1F1F5] text-xs font-semibold rounded-xl transition-all shadow-xs"
-            title="Test practice notification"
+            disabled={!hasTestWords}
+            data-testid="reminders-test-button"
+            className="inline-flex items-center justify-center min-h-[44px] px-4 py-2 border border-[var(--voco-border)] bg-[var(--voco-bg-surface)] hover:bg-[var(--voco-bg-surface-hover)] disabled:opacity-40 disabled:cursor-not-allowed text-[var(--voco-text-primary)] text-xs font-semibold rounded-xl transition-all shadow-xs"
+            title={
+              hasTestWords
+                ? 'Test practice notification'
+                : 'Selected sections have 0 words'
+            }
           >
-            <Send className="w-3.5 h-3.5 mr-1 text-[#6554F5] dark:text-[#8875F5]" />
+            <Send className="w-3.5 h-3.5 mr-1.5 text-[var(--voco-accent)]" />
             <span>Test</span>
           </button>
         </div>
@@ -111,28 +125,55 @@ export const ReminderControls: React.FC<ReminderControlsProps> = ({
 
       {/* ─── Next Reminder Live Countdown Banner (When Active) ─── */}
       {remindersActive && secondsRemaining !== null && (
-        <div className="mt-3 px-3 py-2 bg-emerald-50/70 dark:bg-emerald-950/30 border border-emerald-300 dark:border-emerald-800/60 rounded-xl flex items-center justify-between text-xs text-emerald-800 dark:text-[#28C995] transition-colors">
+        <div className="mt-3 px-3 py-2 bg-emerald-500/10 border border-emerald-500/30 rounded-xl flex items-center justify-between text-xs text-emerald-700 dark:text-[#28C995] transition-colors">
           <div className="flex items-center space-x-2">
-            <Clock className="w-3.5 h-3.5 text-emerald-600 dark:text-[#28C995] animate-pulse" />
+            <Clock className="w-3.5 h-3.5 animate-pulse shrink-0" />
             <span>Next reminder in</span>
-            <strong className="font-mono font-bold text-emerald-900 dark:text-[#F1F1F5]">
+            <strong className="font-mono font-bold text-[var(--voco-text-primary)]">
               {formatCountdownSeconds(secondsRemaining)}
             </strong>
           </div>
-          <span className="text-[10px] text-emerald-600 dark:text-zinc-400 font-medium hidden xs:inline">
-            Rotating saved words
+          <span className="text-[11px] font-medium hidden xs:inline text-emerald-600 dark:text-[#28C995]">
+            {reminderPoolCount} {reminderPoolCount === 1 ? 'word' : 'words'} active
           </span>
         </div>
       )}
 
+      {/* ─── Active/Saved Words Source Strip + Change Words Action ─── */}
+      {hasAnySavedWords && (
+        <div className="mt-3 px-3 py-2 rounded-xl border border-[var(--voco-border-subtle)] bg-[var(--voco-bg-surface)] flex items-center justify-between gap-2.5">
+          <div className="min-w-0 flex items-center gap-2">
+            <Tag className="w-3.5 h-3.5 text-[var(--voco-accent)] shrink-0" />
+            <span
+              data-testid="reminders-selected-words-summary"
+              className="text-xs font-medium text-[var(--voco-text-secondary)] truncate"
+            >
+              Words:{' '}
+              <strong className="font-semibold text-[var(--voco-text-primary)]">
+                {selectedSectionsSummary}
+              </strong>{' '}
+              <span className="text-[var(--voco-text-muted)]">({reminderPoolCount})</span>
+            </span>
+          </div>
+          <button
+            type="button"
+            onClick={onChangeWords}
+            data-testid="reminders-change-words-button"
+            className="min-h-[36px] px-2.5 py-1.5 rounded-lg text-xs font-semibold text-[var(--voco-accent)] hover:bg-[var(--voco-accent-soft)] transition-colors shrink-0"
+          >
+            Change words
+          </button>
+        </div>
+      )}
+
       {/* ─── Directly Visible Reminder Interval Choices ─── */}
-      <div className="mt-3 pt-3 border-t border-slate-200 dark:border-[#3E4452]">
+      <div className="mt-3 pt-3 border-t border-[var(--voco-border-subtle)]">
         <div className="flex items-center justify-between mb-2">
-          <span className="text-xs font-semibold text-slate-700 dark:text-[#F1F1F5]">
+          <span className="text-xs font-semibold text-[var(--voco-text-primary)]">
             Reminder Interval
           </span>
-          <span className="text-[10px] text-slate-500 dark:text-[#A5A8B5]">
-            Selected: <strong className="text-[#6554F5] dark:text-[#8875F5] font-semibold">{intervalMinutes} min</strong>
+          <span className="text-[11px] text-[var(--voco-text-muted)]">
+            Selected: <strong className="text-[var(--voco-accent)] font-semibold">{intervalMinutes} min</strong>
           </span>
         </div>
 
@@ -145,10 +186,10 @@ export const ReminderControls: React.FC<ReminderControlsProps> = ({
                 key={preset}
                 type="button"
                 onClick={() => handlePresetSelect(preset)}
-                className={`py-1.5 px-3 rounded-xl text-xs font-semibold transition-all duration-150 ${
+                className={`min-h-[36px] py-1.5 px-3 rounded-xl text-xs font-semibold transition-all duration-150 ${
                   isSelected
-                    ? 'bg-[#6554F5] text-white shadow-xs ring-2 ring-[#6554F5]/30 border border-[#6554F5]'
-                    : 'bg-slate-50 dark:bg-[#222530] hover:bg-slate-100 dark:hover:bg-[#2A2E3C] text-slate-700 dark:text-[#C8CADB] border border-slate-300 dark:border-[#3E4452]'
+                    ? 'bg-[var(--voco-accent)] text-white shadow-xs border border-[var(--voco-accent)]'
+                    : 'bg-[var(--voco-bg-surface)] hover:bg-[var(--voco-bg-surface-hover)] text-[var(--voco-text-secondary)] border border-[var(--voco-border)]'
                 }`}
                 aria-pressed={isSelected}
               >
@@ -165,10 +206,10 @@ export const ReminderControls: React.FC<ReminderControlsProps> = ({
               max="1440"
               value={customInput}
               onChange={handleCustomChange}
-              className="w-12 px-1.5 py-1 text-xs text-center rounded-xl border border-slate-300 dark:border-[#3E4452] bg-white dark:bg-[#15171E] text-slate-800 dark:text-[#F1F1F5] focus:outline-none focus:ring-2 focus:ring-[#6554F5]/30 font-medium shadow-xs"
+              className="w-12 min-h-[36px] px-1.5 py-1 text-xs text-center rounded-xl border border-[var(--voco-border)] bg-[var(--voco-bg-surface)] text-[var(--voco-text-primary)] focus:outline-none focus:ring-2 focus:ring-[var(--voco-accent)]/30 font-medium shadow-xs"
               title="Custom reminder minutes (min: 1)"
             />
-            <span className="text-[10px] text-slate-500 dark:text-[#A5A8B5] font-medium">min</span>
+            <span className="text-[11px] text-[var(--voco-text-muted)] font-medium">min</span>
           </div>
         </div>
       </div>

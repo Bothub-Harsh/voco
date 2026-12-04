@@ -46,7 +46,7 @@ export const BottomSheet: React.FC<BottomSheetProps> = ({
   const onCloseRef = useRef(onClose);
   onCloseRef.current = onClose;
 
-  // Lock body scroll and register back-button listener
+  // Lock body scroll and register back-button listener + hardware-back stack
   useEffect(() => {
     if (!isOpen) return;
 
@@ -55,6 +55,27 @@ export const BottomSheet: React.FC<BottomSheetProps> = ({
 
     // Track whether history was popped by user pressing back
     let poppedByBack = false;
+
+    const closeTopHandler = () => {
+      onCloseRef.current();
+    };
+    const w = window as unknown as {
+      __vocoSheetCloseStack?: Array<() => void>;
+      __vocoCloseTopSheet?: () => boolean;
+    };
+    if (!Array.isArray(w.__vocoSheetCloseStack)) {
+      w.__vocoSheetCloseStack = [];
+    }
+    w.__vocoSheetCloseStack.push(closeTopHandler);
+    w.__vocoCloseTopSheet = () => {
+      const stack = w.__vocoSheetCloseStack;
+      if (stack && stack.length > 0) {
+        const top = stack[stack.length - 1];
+        top();
+        return true;
+      }
+      return false;
+    };
 
     // Preserve current history state and add vocoBottomSheet flag
     const currentState = window.history.state || {};
@@ -82,6 +103,10 @@ export const BottomSheet: React.FC<BottomSheetProps> = ({
       document.body.style.overflow = previousOverflow;
       window.removeEventListener('popstate', handlePopState);
       window.removeEventListener('keydown', handleKeyDown);
+      if (w.__vocoSheetCloseStack) {
+        const idx = w.__vocoSheetCloseStack.lastIndexOf(closeTopHandler);
+        if (idx !== -1) w.__vocoSheetCloseStack.splice(idx, 1);
+      }
       if (!poppedByBack && window.history.state?.vocoBottomSheet) {
         try {
           window.history.back();

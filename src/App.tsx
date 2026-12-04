@@ -83,6 +83,15 @@ import { SettingsTab } from './components/SettingsTab';
 import { FlashcardScreen } from './components/FlashcardScreen';
 import { StoryModal, type StoryResult } from './components/StoryModal';
 import { MorningNoteScreen } from './components/MorningNoteScreen';
+import {
+  ReminderSectionsSheet,
+  type ReminderSheetMode,
+} from './components/ReminderSectionsSheet';
+import {
+  formatReminderSectionsSummary,
+  hasSavedReminderSectionChoice,
+  sanitizeReminderSectionIds,
+} from './services/reminderSelection';
 import { initTheme, toggleTheme, setTheme as setGlobalTheme, type ThemeId } from './services/theme';
 import { CheckCircle2 } from 'lucide-react';
 
@@ -178,12 +187,14 @@ export function App() {
   const [selectedReminderSectionIds, setSelectedReminderSectionIds] = useState<string[]>([ALL_WORDS_SECTION_ID]);
   const [strictMode, setStrictMode] = useState<boolean>(false);
   const [reminderPool, setReminderPool] = useState<VocabularyWord[]>([]);
+  const [reminderSheetMode, setReminderSheetMode] = useState<ReminderSheetMode | null>(null);
   const [showMorningNote, setShowMorningNote] = useState<boolean>(false);
+  const isStartingRemindersRef = useRef<boolean>(false);
 
   // ─── Data Loading ───
   const refreshSectionsData = useCallback(async () => {
     try {
-      const [allSecs, counts, mapping, reminderSecIds, pool, isStrict] = await Promise.all([
+      const [allSecs, counts, mapping, rawReminderSecIds, rawPool, isStrict] = await Promise.all([
         getAllSections(),
         getSectionWordCounts(),
         getWordSectionMapping(),
@@ -191,6 +202,15 @@ export function App() {
         getReminderWordPool(),
         syncStrictModeFromNative(),
       ]);
+      const reminderSecIds = sanitizeReminderSectionIds(rawReminderSecIds, allSecs);
+      let pool = rawPool;
+      if (
+        reminderSecIds.length !== rawReminderSecIds.length ||
+        reminderSecIds.some((id, i) => id !== rawReminderSecIds[i])
+      ) {
+        setReminderSelectedSectionIds(reminderSecIds);
+        pool = await getReminderWordPool(reminderSecIds);
+      }
       setSections(allSecs);
       setSectionWordCounts(counts);
       setWordSectionMap(mapping);
@@ -267,9 +287,26 @@ export function App() {
 
   // ─── Section CRUD Handlers ───
   const handleCreateSection = useCallback(async (name: string) => {
-    await createSection(name);
+    const created = await createSection(name);
     await refreshSectionsData();
+    return created;
   }, [refreshSectionsData]);
+
+  const handleBulkWordsCommitted = useCallback(async () => {
+    const updatedList = await refreshWords();
+    const res = await refreshSectionsData();
+
+    if (isNativeApp()) {
+      const poolToSync = res?.pool ?? updatedList;
+      syncWordsWithNativeScheduler(poolToSync).catch(() => {});
+    }
+
+    setStorageStatus({
+      state: 'saved',
+      message: `${updatedList.length} ${updatedList.length === 1 ? 'word' : 'words'} saved locally`,
+      lastSavedAt: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+    });
+  }, [refreshWords, refreshSectionsData]);
 
   const handleRenameSection = useCallback(async (id: string, newName: string) => {
     await renameSection(id, newName);
@@ -282,13 +319,14 @@ export function App() {
       setActiveSectionId(ALL_WORDS_SECTION_ID);
     }
     const res = await refreshSectionsData();
-    if (res && isRemindersActive() && isNativeApp()) {
-      if (res.pool.length > 0) {
-        syncWordsWithNativeScheduler(res.pool).catch(() => {});
-      } else {
+    if (res && isNativeApp()) {
+      syncWordsWithNativeScheduler(res.pool).catch(() => {});
+      if (isRemindersActive() && res.pool.length === 0) {
         cancelAllNativeReminders().catch(() => {});
         persistRemindersActive(false);
         setRemindersActiveState(false);
+        setSecondsRemaining(null);
+        setNextReminderTimestamp(null);
       }
     }
     return deleteResult;
@@ -300,13 +338,14 @@ export function App() {
       setActiveSectionId(targetId);
     }
     const res = await refreshSectionsData();
-    if (res && isRemindersActive() && isNativeApp()) {
-      if (res.pool.length > 0) {
-        syncWordsWithNativeScheduler(res.pool).catch(() => {});
-      } else {
+    if (res && isNativeApp()) {
+      syncWordsWithNativeScheduler(res.pool).catch(() => {});
+      if (isRemindersActive() && res.pool.length === 0) {
         cancelAllNativeReminders().catch(() => {});
         persistRemindersActive(false);
         setRemindersActiveState(false);
+        setSecondsRemaining(null);
+        setNextReminderTimestamp(null);
       }
     }
     return mergeResult;
@@ -316,13 +355,14 @@ export function App() {
     await undoMergeSections(mergeResult);
     setActiveSectionId(mergeResult.sourceSection.id);
     const res = await refreshSectionsData();
-    if (res && isRemindersActive() && isNativeApp()) {
-      if (res.pool.length > 0) {
-        syncWordsWithNativeScheduler(res.pool).catch(() => {});
-      } else {
+    if (res && isNativeApp()) {
+      syncWordsWithNativeScheduler(res.pool).catch(() => {});
+      if (isRemindersActive() && res.pool.length === 0) {
         cancelAllNativeReminders().catch(() => {});
         persistRemindersActive(false);
         setRemindersActiveState(false);
+        setSecondsRemaining(null);
+        setNextReminderTimestamp(null);
       }
     }
   }, [refreshSectionsData]);
@@ -331,13 +371,14 @@ export function App() {
     await undoDeleteSection(deleteResult);
     setActiveSectionId(deleteResult.deletedSection.id);
     const res = await refreshSectionsData();
-    if (res && isRemindersActive() && isNativeApp()) {
-      if (res.pool.length > 0) {
-        syncWordsWithNativeScheduler(res.pool).catch(() => {});
-      } else {
+    if (res && isNativeApp()) {
+      syncWordsWithNativeScheduler(res.pool).catch(() => {});
+      if (isRemindersActive() && res.pool.length === 0) {
         cancelAllNativeReminders().catch(() => {});
         persistRemindersActive(false);
         setRemindersActiveState(false);
+        setSecondsRemaining(null);
+        setNextReminderTimestamp(null);
       }
     }
   }, [refreshSectionsData]);
@@ -345,7 +386,7 @@ export function App() {
   const handleAddWordsToSection = useCallback(async (wordIds: string[], sectionId: string) => {
     await addWordsToSection(wordIds, sectionId);
     const res = await refreshSectionsData();
-    if (res && isRemindersActive() && isNativeApp()) {
+    if (res && isNativeApp()) {
       syncWordsWithNativeScheduler(res.pool).catch(() => {});
     }
   }, [refreshSectionsData]);
@@ -353,33 +394,52 @@ export function App() {
   const handleRemoveWordsFromSection = useCallback(async (wordIds: string[], sectionId: string) => {
     await removeWordsFromSection(wordIds, sectionId);
     const res = await refreshSectionsData();
-    if (res && isRemindersActive() && isNativeApp()) {
+    if (res && isNativeApp()) {
       syncWordsWithNativeScheduler(res.pool).catch(() => {});
+      if (isRemindersActive() && res.pool.length === 0) {
+        cancelAllNativeReminders().catch(() => {});
+        persistRemindersActive(false);
+        setRemindersActiveState(false);
+        setSecondsRemaining(null);
+        setNextReminderTimestamp(null);
+      }
     }
   }, [refreshSectionsData]);
 
   const handleManageWordSections = useCallback(async (wordId: string, sectionIds: string[]) => {
     await setWordSections(wordId, sectionIds);
     const res = await refreshSectionsData();
-    if (res && isRemindersActive() && isNativeApp()) {
+    if (res && isNativeApp()) {
       syncWordsWithNativeScheduler(res.pool).catch(() => {});
+      if (isRemindersActive() && res.pool.length === 0) {
+        cancelAllNativeReminders().catch(() => {});
+        persistRemindersActive(false);
+        setRemindersActiveState(false);
+        setSecondsRemaining(null);
+        setNextReminderTimestamp(null);
+      }
     }
   }, [refreshSectionsData]);
 
   const handleUpdateReminderSections = useCallback(async (sectionIds: string[]) => {
-    await setReminderSelectedSectionIds(sectionIds);
-    setSelectedReminderSectionIds(sectionIds);
-    const pool = await getReminderWordPool();
+    const currentSecs = await getAllSections();
+    const sanitized = sanitizeReminderSectionIds(sectionIds, currentSecs);
+    setReminderSelectedSectionIds(sanitized);
+    setSelectedReminderSectionIds(sanitized);
+    const [pool, counts] = await Promise.all([
+      getReminderWordPool(sanitized),
+      getSectionWordCounts(),
+    ]);
     setReminderPool(pool);
-    const counts = await getSectionWordCounts();
     setSectionWordCounts(counts);
-    if (isRemindersActive() && isNativeApp()) {
-      if (pool.length > 0) {
-        await syncWordsWithNativeScheduler(pool);
-      } else {
+    if (isNativeApp()) {
+      await syncWordsWithNativeScheduler(pool);
+      if (isRemindersActive() && pool.length === 0) {
         await cancelAllNativeReminders();
         persistRemindersActive(false);
         setRemindersActiveState(false);
+        setSecondsRemaining(null);
+        setNextReminderTimestamp(null);
       }
     }
   }, []);
@@ -635,9 +695,10 @@ export function App() {
         lastSavedAt: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
       });
 
-      // Keep native word bank in sync with saved words
-      if (isNativeApp() && loaded.length > 0) {
-        syncWordsWithNativeScheduler(loaded).catch(() => {});
+      // Keep native word bank synced strictly with the active reminder section pool (not always All Words)
+      if (isNativeApp()) {
+        const activePool = await getReminderWordPool();
+        syncWordsWithNativeScheduler(activePool).catch(() => {});
       }
 
       // 6. Check if quiz was requested via URL query param
@@ -810,7 +871,7 @@ export function App() {
     }
   };
 
-  const handleAddWord = async (inputWord: string, targetSectionId?: string) => {
+  const handleAddWord = async (inputWord: string, targetSectionIds?: string[] | string) => {
     setIsLoading(true);
     setErrorMessage(null);
     setLastFailedWord(null);
@@ -826,8 +887,15 @@ export function App() {
     try {
       const generated = await generateVocabularyFromAI(inputWord);
       const saved = await saveWord(generated);
-      if (targetSectionId && targetSectionId !== ALL_WORDS_SECTION_ID) {
-        await addWordsToSection([saved.id], targetSectionId);
+      const sectionIdsToAttach = (
+        Array.isArray(targetSectionIds)
+          ? targetSectionIds
+          : targetSectionIds
+            ? [targetSectionIds]
+            : []
+      ).filter((id) => id && id !== ALL_WORDS_SECTION_ID);
+      for (const secId of sectionIdsToAttach) {
+        await addWordsToSection([saved.id], secId);
       }
       const updatedList = await refreshWords();
       const res = await refreshSectionsData();
@@ -873,7 +941,7 @@ export function App() {
     example?: string,
     hindiMeaning?: string,
     hindiExample?: string,
-    targetSectionId?: string
+    targetSectionIds?: string[] | string
   ) => {
     setIsLoading(true);
     setErrorMessage(null);
@@ -887,8 +955,15 @@ export function App() {
         hindiMeaning,
         hindiExample,
       });
-      if (targetSectionId && targetSectionId !== ALL_WORDS_SECTION_ID) {
-        await addWordsToSection([saved.id], targetSectionId);
+      const sectionIdsToAttach = (
+        Array.isArray(targetSectionIds)
+          ? targetSectionIds
+          : targetSectionIds
+            ? [targetSectionIds]
+            : []
+      ).filter((id) => id && id !== ALL_WORDS_SECTION_ID);
+      for (const secId of sectionIdsToAttach) {
+        await addWordsToSection([saved.id], secId);
       }
       const updatedList = await refreshWords();
       const res = await refreshSectionsData();
@@ -1001,14 +1076,15 @@ export function App() {
         lastSavedAt: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
       });
 
-      if (isRemindersActive() && isNativeApp()) {
+      if (isNativeApp()) {
         const activePool = res?.pool ?? remainingWords;
-        if (activePool.length > 0) {
-          syncWordsWithNativeScheduler(activePool).catch(() => {});
-        } else {
+        syncWordsWithNativeScheduler(activePool).catch(() => {});
+        if (isRemindersActive() && activePool.length === 0) {
           cancelAllNativeReminders().catch(() => {});
           persistRemindersActive(false);
           setRemindersActiveState(false);
+          setSecondsRemaining(null);
+          setNextReminderTimestamp(null);
         }
       }
 
@@ -1033,14 +1109,15 @@ export function App() {
         lastSavedAt: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
       });
 
-      if (isRemindersActive() && isNativeApp()) {
+      if (isNativeApp()) {
         const activePool = res?.pool ?? remainingWords;
-        if (activePool.length > 0) {
-          syncWordsWithNativeScheduler(activePool).catch(() => {});
-        } else {
+        syncWordsWithNativeScheduler(activePool).catch(() => {});
+        if (isRemindersActive() && activePool.length === 0) {
           cancelAllNativeReminders().catch(() => {});
           persistRemindersActive(false);
           setRemindersActiveState(false);
+          setSecondsRemaining(null);
+          setNextReminderTimestamp(null);
         }
       }
 
@@ -1061,11 +1138,10 @@ export function App() {
     });
   };
 
-  const handleStartReminders = async () => {
-    const activePool = reminderPool.length > 0 ? reminderPool : wordsRef.current;
+  const startRemindersWithPool = async (activePool: VocabularyWord[]): Promise<boolean> => {
     if (activePool.length === 0) {
       alert('Select at least one section with words before starting reminders.');
-      return;
+      return false;
     }
 
     const granted = await requestNotificationPermission();
@@ -1088,7 +1164,10 @@ export function App() {
           console.warn('[Voco] Exact alarm check note:', e);
         }
 
-        await scheduleNativeReminders(activePool, reminderInterval);
+        const started = await scheduleNativeReminders(activePool, reminderInterval);
+        if (!started) {
+          return false;
+        }
       }
 
       persistRemindersActive(true);
@@ -1098,14 +1177,61 @@ export function App() {
       setNextReminderTimestamp(target);
       const remainingSecs = Math.max(0, Math.ceil((target - Date.now()) / 1000));
       setSecondsRemaining(remainingSecs > 0 ? remainingSecs : reminderInterval * 60);
+      return true;
+    }
+
+    if (isNativeApp()) {
+      alert(
+        'Notification permission was not granted. Please allow notifications in Android Settings > Apps > Voco > Notifications.'
+      );
     } else {
-      if (isNativeApp()) {
-        alert(
-          'Notification permission was not granted. Please allow notifications in Android Settings > Apps > Voco > Notifications.'
-        );
-      } else {
-        alert('Notification permission was not granted. Please allow notifications in your browser.');
+      alert('Notification permission was not granted. Please allow notifications in your browser.');
+    }
+    return false;
+  };
+
+  const handleStartReminders = async () => {
+    if (isStartingRemindersRef.current) return;
+    isStartingRemindersRef.current = true;
+    try {
+      const activePool = await getReminderWordPool();
+      await startRemindersWithPool(activePool);
+    } finally {
+      isStartingRemindersRef.current = false;
+    }
+  };
+
+  const handleConfirmReminderSectionsSheet = async (chosenSectionIds: string[]) => {
+    if (isStartingRemindersRef.current) return;
+    isStartingRemindersRef.current = true;
+    try {
+      const currentMode = reminderSheetMode;
+      const currentSecs = await getAllSections();
+      const sanitized = sanitizeReminderSectionIds(chosenSectionIds, currentSecs);
+      setReminderSelectedSectionIds(sanitized);
+      setSelectedReminderSectionIds(sanitized);
+
+      const [pool, counts] = await Promise.all([
+        getReminderWordPool(sanitized),
+        getSectionWordCounts(),
+      ]);
+      setReminderPool(pool);
+      setSectionWordCounts(counts);
+
+      if (pool.length === 0) {
+        alert('Select at least one section with words first.');
+        return;
       }
+
+      if (isNativeApp()) {
+        await syncWordsWithNativeScheduler(pool);
+      }
+
+      if (currentMode === 'start') {
+        await startRemindersWithPool(pool);
+      }
+    } finally {
+      isStartingRemindersRef.current = false;
     }
   };
 
@@ -1130,10 +1256,13 @@ export function App() {
       return;
     }
 
-    const activePool = reminderPool.length > 0 ? reminderPool : wordsRef.current;
+    const activePool = hasSavedReminderSectionChoice()
+      ? await getReminderWordPool()
+      : wordsRef.current;
+
     const nextWord = pickNextReminderWord(activePool);
     if (!nextWord) {
-      alert('Save at least one word first before testing reminders.');
+      alert('The selected reminder sections currently have 0 words. Add words or change sections.');
       return;
     }
 
@@ -1364,15 +1493,23 @@ export function App() {
                 backendStatus={backendStatus}
                 onCheckBackend={handleCheckBackendStatus}
                 sections={sections}
+                sectionWordCounts={sectionWordCounts}
+                totalWordsCount={words.length}
+                defaultSectionId={activeSectionId}
+                onCreateSection={handleCreateSection}
+                onBulkWordsCommitted={handleBulkWordsCommitted}
               />
 
               {/* Practice Reminders */}
               <ReminderControls
                 remindersActive={remindersActive}
-                onStartReminders={handleStartReminders}
+                onStartReminders={() => setReminderSheetMode('start')}
+                onChangeWords={() => setReminderSheetMode(remindersActive ? 'apply' : 'save')}
                 onStopReminders={handleStopReminders}
                 onTestNotification={handleTestNotification}
                 words={words}
+                reminderPoolCount={reminderPool.length}
+                selectedSectionsSummary={formatReminderSectionsSummary(selectedReminderSectionIds, sections)}
                 intervalMinutes={reminderInterval}
                 onChangeInterval={handleChangeInterval}
                 secondsRemaining={secondsRemaining}
@@ -1401,7 +1538,9 @@ export function App() {
                 activeSectionId={activeSectionId}
                 onSelectSection={setActiveSectionId}
                 sectionWordCounts={sectionWordCounts}
-                onCreateSection={handleCreateSection}
+                onCreateSection={async (name) => {
+                  await handleCreateSection(name);
+                }}
                 onRenameSection={handleRenameSection}
                 onDeleteSection={handleDeleteSection}
                 onMergeSections={handleMergeSections}
@@ -1420,7 +1559,7 @@ export function App() {
             <div className="max-w-2xl w-full mx-auto px-4 sm:px-6 pt-3 sm:pt-4 pb-24 sm:pb-28">
               <SettingsTab
                 totalWords={words.length}
-                onRefreshWords={refreshWords}
+                onRefreshWords={handleBulkWordsCommitted}
                 onStatusChange={handleBackupStatusChange}
                 permission={permission}
                 onRequestPermission={handleRequestPermission}
@@ -1439,8 +1578,13 @@ export function App() {
                 onToggleTheme={handleToggleTheme}
                 sections={sections}
                 sectionWordCounts={sectionWordCounts}
+                activeSectionId={activeSectionId}
+                onCreateSection={handleCreateSection}
                 selectedReminderSectionIds={selectedReminderSectionIds}
                 onUpdateReminderSections={handleUpdateReminderSections}
+                onOpenReminderSectionsPicker={() =>
+                  setReminderSheetMode(remindersActive ? 'apply' : 'save')
+                }
                 strictMode={strictMode}
                 onToggleStrictMode={handleToggleStrictMode}
                 reminderPoolCount={reminderPool.length}
@@ -1529,6 +1673,7 @@ export function App() {
           totalWords={words.length}
           endTime={getDailyScheduleConfig().endTime}
           intervalMinutes={reminderInterval}
+          shuffleImages={Boolean(getDailyScheduleConfig().morningNoteShuffleImages)}
           onOpened={() => {
             markMorningNoteRead();
           }}
@@ -1541,6 +1686,20 @@ export function App() {
           }}
         />
       )}
+
+      {/* Shared Choose Words for Reminders Bottom Sheet */}
+      <ReminderSectionsSheet
+        isOpen={reminderSheetMode !== null}
+        mode={reminderSheetMode ?? 'start'}
+        onClose={() => setReminderSheetMode(null)}
+        onConfirm={handleConfirmReminderSectionsSheet}
+        allWords={words}
+        sections={sections}
+        sectionWordCounts={sectionWordCounts}
+        wordSectionMap={wordSectionMap}
+        savedSectionIds={selectedReminderSectionIds}
+        intervalMinutes={reminderInterval}
+      />
 
       {/* Fixed Bottom Navigation */}
       <BottomNav

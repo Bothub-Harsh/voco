@@ -5,8 +5,20 @@ import type {
   ManualWordPayload,
   WordSection,
   WordSectionMembership,
+  MorningImageRecord,
+  MorningImageMeta,
+  ExportedMorningImage,
 } from '../types';
 import { BEGINNER_DISTRACTOR_POOL } from '../services/quizGenerator';
+import {
+  MAX_MORNING_IMAGES,
+  processMorningImageFile,
+  computeBlobHash,
+  blobToBase64,
+  base64ToBlob,
+  createThumbnailFromBlob,
+  type ProcessedMorningImage,
+} from '../services/morningImages';
 
 export const ALL_WORDS_SECTION_ID = 'section_all_words';
 
@@ -36,10 +48,20 @@ interface MyVocabularyDBSchema extends DBSchema {
     value: WordSectionMembership;
     indexes: { 'by-word-id': string; 'by-section-id': string };
   };
+  morning_images: {
+    key: string;
+    value: MorningImageRecord;
+    indexes: { 'by-order': number };
+  };
+  morning_image_thumbnails: {
+    key: string;
+    value: MorningImageMeta;
+    indexes: { 'by-order': number };
+  };
 }
 
 const DB_NAME = 'MyVocabularyDB';
-const DB_VERSION = 2;
+const DB_VERSION = 3;
 
 let dbPromise: Promise<IDBPDatabase<MyVocabularyDBSchema>> | null = null;
 
@@ -59,6 +81,14 @@ export function getDB(): Promise<IDBPDatabase<MyVocabularyDBSchema>> {
           const memberStore = db.createObjectStore('word_sections', { keyPath: 'id' });
           memberStore.createIndex('by-word-id', 'wordId', { unique: false });
           memberStore.createIndex('by-section-id', 'sectionId', { unique: false });
+        }
+        if (!db.objectStoreNames.contains('morning_images')) {
+          const imgStore = db.createObjectStore('morning_images', { keyPath: 'id' });
+          imgStore.createIndex('by-order', 'orderIndex', { unique: false });
+        }
+        if (!db.objectStoreNames.contains('morning_image_thumbnails')) {
+          const thumbStore = db.createObjectStore('morning_image_thumbnails', { keyPath: 'id' });
+          thumbStore.createIndex('by-order', 'orderIndex', { unique: false });
         }
       },
     });
@@ -897,20 +927,363 @@ export async function getReminderWordPool(selectedSectionIds?: string[]): Promis
 }
 
 // ─────────────────────────────────────────────────────────────
-// ── Export / Import Backup JSON with Sections ───────────────
+// ── Morning Note Images Store ───────────────────────────────
 // ─────────────────────────────────────────────────────────────
 
+export const MORNING_IMAGES_UPDATED_EVENT = 'voco-morning-images-updated';
+
+function notifyMorningImagesUpdated(): void {
+  if (typeof window !== 'undefined' && typeof window.dispatchEvent === 'function') {
+    window.dispatchEvent(new CustomEvent(MORNING_IMAGES_UPDATED_EVENT));
+  }
+}
+
 /**
- * Exports all saved words, sections, memberships and reminder selection to JSON.
+ * Returns lightweight image metadata + 240px thumbnails sorted by orderIndex.
+ * NEVER reads full-size image Blobs into memory at once.
  */
-export async function exportBackupJson(): Promise<string> {
+export async function getAllMorningImageMetas(): Promise<MorningImageMeta[]> {
+  const db = await getDB();
+  const metas = await db.getAll('morning_image_thumbnails');
+  return metas.sort((a, b) => a.orderIndex - b.orderIndex || a.createdAt - b.createdAt);
+}
+
+/**
+ * Returns total number of stored morning images without loading any Blobs.
+ */
+export async function getMorningImageCount(): Promise<number> {
+  const db = await getDB();
+  return db.count('morning_image_thumbnails');
+}
+
+/**
+ * Computes approximate storage used (bytes) across stored morning images without loading full Blobs.
+ */
+export async function getMorningImagesStorageStats(): Promise<{
+  count: number;
+  maxCount: number;
+  totalBytes: number;
+}> {
+  const metas = await getAllMorningImageMetas();
+  let totalBytes = 0;
+  for (const m of metas) {
+    totalBytes += (m.sizeBytes || 0) + (m.thumbnailBlob?.size || 0);
+  }
+  return {
+    count: metas.length,
+    maxCount: MAX_MORNING_IMAGES,
+    totalBytes,
+  };
+}
+
+/**
+ * Fetches a single full-resolution MorningImageRecord (with full Blob) by ID.
+ * Used lazily by the carousel for only the active slide and its 2 neighbours.
+ */
+export async function getMorningImageRecord(id: string): Promise<MorningImageRecord | undefined> {
+  const db = await getDB();
+  return db.get('morning_images', id);
+}
+
+function toMorningImageMeta(record: MorningImageRecord): MorningImageMeta {
+  return {
+    id: record.id,
+    thumbnailBlob: record.thumbnailBlob,
+    orderIndex: record.orderIndex,
+    createdAt: record.createdAt,
+    width: record.width,
+    height: record.height,
+    mimeType: record.mimeType,
+    sizeBytes: record.sizeBytes,
+    contentHash: record.contentHash,
+  };
+}
+
+/**
+ * Stores a pre-processed image record in both morning_images and morning_image_thumbnails.
+ */
+export async function saveProcessedMorningImage(
+  processed: ProcessedMorningImage,
+  idOverride?: string
+): Promise<MorningImageMeta> {
+  const db = await getDB();
+  const existingMetas = await getAllMorningImageMetas();
+  if (existingMetas.length >= MAX_MORNING_IMAGES) {
+    throw new Error(`Maximum of ${MAX_MORNING_IMAGES} images reached.`);
+  }
+
+  const maxOrder = existingMetas.reduce((max, item) => Math.max(max, item.orderIndex), -1);
+  const id =
+    idOverride ||
+    (typeof crypto !== 'undefined' && crypto.randomUUID
+      ? crypto.randomUUID()
+      : `mimg_${Date.now()}_${Math.random().toString(36).substring(2, 9)}`);
+
+  const record: MorningImageRecord = {
+    id,
+    blob: processed.blob,
+    thumbnailBlob: processed.thumbnailBlob,
+    orderIndex: maxOrder + 1,
+    createdAt: Date.now(),
+    width: processed.width,
+    height: processed.height,
+    mimeType: processed.mimeType,
+    sizeBytes: processed.sizeBytes,
+    contentHash: processed.contentHash,
+  };
+
+  try {
+    const tx = db.transaction(['morning_images', 'morning_image_thumbnails'], 'readwrite');
+    await tx.objectStore('morning_images').put(record);
+    await tx.objectStore('morning_image_thumbnails').put(toMorningImageMeta(record));
+    await tx.done;
+    notifyMorningImagesUpdated();
+    return toMorningImageMeta(record);
+  } catch (err: unknown) {
+    if (err && typeof err === 'object' && 'name' in err && err.name === 'QuotaExceededError') {
+      throw new Error('Device storage is full. Please delete some images or free up space.');
+    }
+    throw err;
+  }
+}
+
+export interface AddMorningImagesResult {
+  added: MorningImageMeta[];
+  failedCount: number;
+  failedNames: string[];
+  skippedForLimitCount: number;
+  limitBlocked: boolean;
+  storageFullError?: string;
+}
+
+/**
+ * Processes and stores picked image files sequentially (low memory footprint).
+ * Compresses each to <= 1600px WebP/JPEG (~0.8 quality) + 240px thumbnail, enforces MAX_MORNING_IMAGES (30).
+ */
+export async function addMorningImageFiles(
+  files: Array<{ file: Blob; name?: string } | Blob>,
+  onProgress?: (current: number, total: number) => void,
+  processor: (file: Blob) => Promise<ProcessedMorningImage> = processMorningImageFile
+): Promise<AddMorningImagesResult> {
+  const existingMetas = await getAllMorningImageMetas();
+  const remainingSlots = MAX_MORNING_IMAGES - existingMetas.length;
+
+  if (remainingSlots <= 0) {
+    return {
+      added: [],
+      failedCount: 0,
+      failedNames: [],
+      skippedForLimitCount: files.length,
+      limitBlocked: true,
+    };
+  }
+
+  const normalized = files.map((entry, idx) =>
+    entry instanceof Blob ? { file: entry, name: (entry as File).name || `image_${idx + 1}` } : entry
+  );
+
+  const toProcess = normalized.slice(0, remainingSlots);
+  const skippedForLimitCount = Math.max(0, normalized.length - toProcess.length);
+
+  const added: MorningImageMeta[] = [];
+  const failedNames: string[] = [];
+  let storageFullError: string | undefined;
+
+  for (let i = 0; i < toProcess.length; i++) {
+    onProgress?.(i + 1, toProcess.length);
+    const { file, name } = toProcess[i];
+    try {
+      const processed = await processor(file);
+      const savedMeta = await saveProcessedMorningImage(processed);
+      added.push(savedMeta);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      if (msg.includes('storage is full') || msg.includes('QuotaExceeded')) {
+        storageFullError = msg;
+        break;
+      }
+      failedNames.push(name || `image_${i + 1}`);
+    }
+  }
+
+  return {
+    added,
+    failedCount: failedNames.length,
+    failedNames,
+    skippedForLimitCount,
+    limitBlocked: false,
+    storageFullError,
+  };
+}
+
+/**
+ * Deletes a morning image by ID, re-compacts orderIndex, and returns the deleted record for Undo.
+ */
+export async function deleteMorningImage(id: string): Promise<MorningImageRecord | null> {
+  const db = await getDB();
+  const existingRecord = await db.get('morning_images', id);
+  if (!existingRecord) return null;
+
+  const tx = db.transaction(['morning_images', 'morning_image_thumbnails'], 'readwrite');
+  const imgStore = tx.objectStore('morning_images');
+  const thumbStore = tx.objectStore('morning_image_thumbnails');
+
+  await imgStore.delete(id);
+  await thumbStore.delete(id);
+
+  // Re-compact orderIndex on remaining items without loading all full blobs unnecessarily
+  const remainingMetas = (await thumbStore.getAll()).sort(
+    (a, b) => a.orderIndex - b.orderIndex || a.createdAt - b.createdAt
+  );
+  for (let i = 0; i < remainingMetas.length; i++) {
+    const meta = remainingMetas[i];
+    if (meta.orderIndex !== i) {
+      meta.orderIndex = i;
+      await thumbStore.put(meta);
+      const full = await imgStore.get(meta.id);
+      if (full) {
+        full.orderIndex = i;
+        await imgStore.put(full);
+      }
+    }
+  }
+
+  await tx.done;
+  notifyMorningImagesUpdated();
+  return existingRecord;
+}
+
+/**
+ * Restores a previously deleted MorningImageRecord at its original orderIndex (Undo support).
+ */
+export async function restoreMorningImage(record: MorningImageRecord): Promise<MorningImageMeta> {
+  const db = await getDB();
+  const existingMetas = await getAllMorningImageMetas();
+  if (existingMetas.length >= MAX_MORNING_IMAGES) {
+    throw new Error(`Cannot restore image: maximum of ${MAX_MORNING_IMAGES} images reached.`);
+  }
+
+  const targetIndex = Math.max(0, Math.min(record.orderIndex, existingMetas.length));
+  const tx = db.transaction(['morning_images', 'morning_image_thumbnails'], 'readwrite');
+  const imgStore = tx.objectStore('morning_images');
+  const thumbStore = tx.objectStore('morning_image_thumbnails');
+
+  // Shift items at or after targetIndex up by 1
+  for (let i = existingMetas.length - 1; i >= targetIndex; i--) {
+    const meta = existingMetas[i];
+    const newOrder = i + 1;
+    meta.orderIndex = newOrder;
+    await thumbStore.put(meta);
+    const full = await imgStore.get(meta.id);
+    if (full) {
+      full.orderIndex = newOrder;
+      await imgStore.put(full);
+    }
+  }
+
+  const restoredRecord: MorningImageRecord = { ...record, orderIndex: targetIndex };
+  await imgStore.put(restoredRecord);
+  await thumbStore.put(toMorningImageMeta(restoredRecord));
+
+  await tx.done;
+  notifyMorningImagesUpdated();
+  return toMorningImageMeta(restoredRecord);
+}
+
+/**
+ * Swaps a morning image with its left or right neighbour in display order.
+ */
+export async function reorderMorningImage(
+  id: string,
+  direction: 'left' | 'right'
+): Promise<MorningImageMeta[]> {
+  const db = await getDB();
+  const metas = await getAllMorningImageMetas();
+  const currentIdx = metas.findIndex((m) => m.id === id);
+  if (currentIdx === -1) return metas;
+
+  const swapIdx = direction === 'left' ? currentIdx - 1 : currentIdx + 1;
+  if (swapIdx < 0 || swapIdx >= metas.length) return metas;
+
+  const updated = [...metas];
+  [updated[currentIdx], updated[swapIdx]] = [updated[swapIdx], updated[currentIdx]];
+
+  const tx = db.transaction(['morning_images', 'morning_image_thumbnails'], 'readwrite');
+  const imgStore = tx.objectStore('morning_images');
+  const thumbStore = tx.objectStore('morning_image_thumbnails');
+
+  for (let i = 0; i < updated.length; i++) {
+    const m = { ...updated[i], orderIndex: i };
+    updated[i] = m;
+    await thumbStore.put(m);
+    const full = await imgStore.get(m.id);
+    if (full) {
+      full.orderIndex = i;
+      await imgStore.put(full);
+    }
+  }
+
+  await tx.done;
+  notifyMorningImagesUpdated();
+  return updated;
+}
+
+/**
+ * Deletes all morning images (useful in tests or reset).
+ */
+export async function clearAllMorningImages(): Promise<void> {
+  const db = await getDB();
+  const tx = db.transaction(['morning_images', 'morning_image_thumbnails'], 'readwrite');
+  await tx.objectStore('morning_images').clear();
+  await tx.objectStore('morning_image_thumbnails').clear();
+  await tx.done;
+  notifyMorningImagesUpdated();
+}
+
+// ─────────────────────────────────────────────────────────────
+// ── Export / Import Backup JSON with Sections & Images ──────
+// ─────────────────────────────────────────────────────────────
+
+export interface ExportBackupOptions {
+  includeImages?: boolean;
+}
+
+/**
+ * Exports all saved words, sections, memberships, reminder selection,
+ * and optionally Morning Note images to JSON.
+ */
+export async function exportBackupJson(options: ExportBackupOptions = {}): Promise<string> {
+  const includeImages = options.includeImages !== false;
   const words = await getAllWords();
   const db = await getDB();
   const sections = await db.getAll('sections');
   const memberships = await db.getAll('word_sections');
   const reminderSelection = getReminderSelectedSectionIds();
 
-  const backupData = {
+  let exportedImages: ExportedMorningImage[] | undefined;
+  if (includeImages) {
+    const metas = await getAllMorningImageMetas();
+    if (metas.length > 0) {
+      exportedImages = [];
+      for (const meta of metas) {
+        const record = await getMorningImageRecord(meta.id);
+        if (!record || !record.blob) continue;
+        const dataBase64 = await blobToBase64(record.blob);
+        exportedImages.push({
+          id: record.id,
+          orderIndex: record.orderIndex,
+          createdAt: record.createdAt,
+          width: record.width,
+          height: record.height,
+          mimeType: record.mimeType || 'image/webp',
+          contentHash: record.contentHash,
+          dataBase64,
+        });
+      }
+    }
+  }
+
+  const backupData: Record<string, unknown> = {
     appName: 'My Vocabulary',
     version: 2,
     exportedAt: new Date().toISOString(),
@@ -922,13 +1295,17 @@ export async function exportBackupJson(): Promise<string> {
     reminderSelectedSectionIds: reminderSelection,
     reminderSelection,
   };
+
+  if (exportedImages && exportedImages.length > 0) {
+    backupData.morningImages = exportedImages;
+  }
+
   return JSON.stringify(backupData, null, 2);
 }
 
 /**
- * Imports words and sections from a JSON backup string with strict validation.
- * Safely merges old backups without sections (all words go to All Words) and
- * new backups with sections without duplicating words or sections.
+ * Imports words, sections, and optional Morning Note images from a JSON backup string.
+ * Safely merges old backups without sections or images without duplicating existing items.
  */
 export async function importBackupJson(
   jsonString: string
@@ -936,6 +1313,9 @@ export async function importBackupJson(
   importedCount: number;
   skippedCount: number;
   sectionsImported: number;
+  imagesImported: number;
+  imagesSkipped: number;
+  imageLimitReached: boolean;
   errors: string[];
 }> {
   let parsed: unknown;
@@ -949,6 +1329,7 @@ export async function importBackupJson(
   let sectionsToImport: unknown[] = [];
   let membershipsToImport: unknown[] = [];
   let reminderSelectionToImport: unknown[] = [];
+  let imagesToImport: unknown[] = [];
 
   if (Array.isArray(parsed)) {
     // Old raw array backup
@@ -973,6 +1354,9 @@ export async function importBackupJson(
     } else if (Array.isArray(obj.reminderSelection)) {
       reminderSelectionToImport = obj.reminderSelection;
     }
+    if (Array.isArray(obj.morningImages)) {
+      imagesToImport = obj.morningImages;
+    }
   } else {
     throw new Error('Unrecognized backup format. Expected a list of words.');
   }
@@ -981,6 +1365,9 @@ export async function importBackupJson(
   let importedCount = 0;
   let skippedCount = 0;
   let sectionsImported = 0;
+  let imagesImported = 0;
+  let imagesSkipped = 0;
+  let imageLimitReached = false;
   const errors: string[] = [];
 
   // 1. Import Words
@@ -1112,7 +1499,101 @@ export async function importBackupJson(
     }
   }
 
-  return { importedCount, skippedCount, sectionsImported, errors };
+  // 5. Import Morning Note Images (dedup by id or contentHash, cap at MAX_MORNING_IMAGES)
+  if (imagesToImport.length > 0) {
+    const existingMetas = await getAllMorningImageMetas();
+    const existingIds = new Set<string>(existingMetas.map((m) => m.id));
+    const existingHashes = new Set<string>(
+      existingMetas.map((m) => m.contentHash).filter((h): h is string => Boolean(h))
+    );
+    let nextOrderIndex = existingMetas.reduce((max, item) => Math.max(max, item.orderIndex), -1) + 1;
+    let currentCount = existingMetas.length;
+
+    const sortedIncoming = [...imagesToImport]
+      .filter((item): item is ExportedMorningImage => Boolean(item && typeof item === 'object'))
+      .sort((a, b) => (a.orderIndex ?? 0) - (b.orderIndex ?? 0));
+
+    for (let i = 0; i < sortedIncoming.length; i++) {
+      const rawImg = sortedIncoming[i];
+      if (!rawImg.dataBase64 || typeof rawImg.dataBase64 !== 'string') {
+        errors.push(`Image ${i + 1}: missing image data.`);
+        continue;
+      }
+
+      if (currentCount >= MAX_MORNING_IMAGES) {
+        imageLimitReached = true;
+        imagesSkipped++;
+        continue;
+      }
+
+      try {
+        const mimeType = typeof rawImg.mimeType === 'string' && rawImg.mimeType ? rawImg.mimeType : 'image/webp';
+        const blob = base64ToBlob(rawImg.dataBase64, mimeType);
+        if (blob.size === 0) {
+          errors.push(`Image ${i + 1}: empty image data.`);
+          continue;
+        }
+
+        const hash = rawImg.contentHash || (await computeBlobHash(blob));
+        const imgId =
+          typeof rawImg.id === 'string' && rawImg.id.trim()
+            ? rawImg.id.trim()
+            : `mimg_${Date.now()}_${i}_${Math.random().toString(36).substring(2, 7)}`;
+
+        if (existingIds.has(imgId) || (hash && existingHashes.has(hash))) {
+          imagesSkipped++;
+          continue;
+        }
+
+        let thumbnailBlob: Blob = blob;
+        try {
+          thumbnailBlob = await createThumbnailFromBlob(blob);
+        } catch {
+          // Fallback to full blob if thumbnail creation is unavailable (e.g. Node unit tests)
+          thumbnailBlob = blob;
+        }
+
+        const record: MorningImageRecord = {
+          id: imgId,
+          blob,
+          thumbnailBlob,
+          orderIndex: nextOrderIndex++,
+          createdAt: typeof rawImg.createdAt === 'number' ? rawImg.createdAt : Date.now(),
+          width: typeof rawImg.width === 'number' && rawImg.width > 0 ? rawImg.width : 100,
+          height: typeof rawImg.height === 'number' && rawImg.height > 0 ? rawImg.height : 100,
+          mimeType,
+          sizeBytes: blob.size,
+          contentHash: hash,
+        };
+
+        const tx = db.transaction(['morning_images', 'morning_image_thumbnails'], 'readwrite');
+        await tx.objectStore('morning_images').put(record);
+        await tx.objectStore('morning_image_thumbnails').put(toMorningImageMeta(record));
+        await tx.done;
+
+        existingIds.add(imgId);
+        if (hash) existingHashes.add(hash);
+        imagesImported++;
+        currentCount++;
+      } catch (err) {
+        errors.push(`Image ${i + 1}: ${err instanceof Error ? err.message : String(err)}`);
+      }
+    }
+
+    if (imagesImported > 0) {
+      notifyMorningImagesUpdated();
+    }
+  }
+
+  return {
+    importedCount,
+    skippedCount,
+    sectionsImported,
+    imagesImported,
+    imagesSkipped,
+    imageLimitReached,
+    errors,
+  };
 }
 
 /**

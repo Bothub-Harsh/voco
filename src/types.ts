@@ -121,6 +121,43 @@ export interface DailyScheduleConfig {
   morningNoteTitle?: string; // Optional custom title, default "Good morning" (max 60 chars)
   morningNoteText?: string;  // Multi-line custom text (max 500 chars)
   morningNotePersistent?: boolean; // Default true - Keep morning notification until opened
+  morningNoteShuffleImages?: boolean; // Default false - Shuffle morning images deterministically per day
+}
+
+export interface MorningImageRecord {
+  id: string;
+  blob: Blob;
+  thumbnailBlob: Blob;
+  orderIndex: number;
+  createdAt: number;
+  width: number;
+  height: number;
+  mimeType: string;
+  sizeBytes: number;
+  contentHash: string;
+}
+
+export interface MorningImageMeta {
+  id: string;
+  thumbnailBlob: Blob;
+  orderIndex: number;
+  createdAt: number;
+  width: number;
+  height: number;
+  mimeType: string;
+  sizeBytes: number;
+  contentHash: string;
+}
+
+export interface ExportedMorningImage {
+  id: string;
+  orderIndex: number;
+  createdAt: number;
+  width: number;
+  height: number;
+  mimeType: string;
+  contentHash?: string;
+  dataBase64: string;
 }
 
 export type DailyScheduleState = 'active' | 'scheduled' | 'paused' | 'off';

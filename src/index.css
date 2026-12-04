@@ -338,6 +338,13 @@ html.dark ::-webkit-scrollbar-thumb:hover {
 }
 
 @media (prefers-reduced-motion: reduce) {
+  .animate-fade-in,
+  .animate-fade-in-up,
+  .animate-tab-enter {
+    animation: none !important;
+    opacity: 1 !important;
+    transform: none !important;
+  }
   .animate-sheet-backdrop {
     animation: none !important;
     opacity: 1 !important;

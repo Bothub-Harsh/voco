@@ -415,16 +415,66 @@ async function executeCheckBackendStatus(
   return finalUnavailable;
 }
 
+export type BatchProgressStatus = 'generating' | 'waking' | 'rate_limited' | 'retrying';
+
+export interface GenerateVocabularyOptions {
+  signal?: AbortSignal;
+  onStatus?: (status: BatchProgressStatus) => void;
+}
+
+function sleepWithAbort(ms: number, signal?: AbortSignal): Promise<void> {
+  if (signal?.aborted) {
+    return Promise.reject(new DOMException('Aborted', 'AbortError'));
+  }
+  return new Promise((resolve, reject) => {
+    const timer = setTimeout(() => {
+      signal?.removeEventListener('abort', onAbort);
+      resolve();
+    }, ms);
+    const onAbort = () => {
+      clearTimeout(timer);
+      reject(new DOMException('Aborted', 'AbortError'));
+    };
+    signal?.addEventListener('abort', onAbort, { once: true });
+  });
+}
+
+function combineAbortSignals(timeoutMs: number, externalSignal?: AbortSignal): {
+  signal: AbortSignal;
+  cleanup: () => void;
+} {
+  const controller = new AbortController();
+  const timeoutId = setTimeout(() => controller.abort(), timeoutMs);
+  const onExternalAbort = () => controller.abort();
+  if (externalSignal) {
+    if (externalSignal.aborted) {
+      controller.abort();
+    } else {
+      externalSignal.addEventListener('abort', onExternalAbort, { once: true });
+    }
+  }
+  return {
+    signal: controller.signal,
+    cleanup: () => {
+      clearTimeout(timeoutId);
+      externalSignal?.removeEventListener('abort', onExternalAbort);
+    },
+  };
+}
+
 /**
  * Calls backend Groq proxy to generate word definition and quiz options.
  * Includes a 40-second timeout, error classification, and 3 retries with exponential backoff.
  */
-export async function generateVocabularyFromAI(word: string): Promise<WordQuizPayload> {
+export async function generateVocabularyFromAI(
+  word: string,
+  options?: GenerateVocabularyOptions
+): Promise<WordQuizPayload> {
   const cleanWord = validateInputWord(word);
   if (typeof navigator !== 'undefined' && !navigator.onLine) {
     throw new GenerationError(
       'NETWORK_FAILURE',
-      'No internet connection. Please check your network.',
+      'Offline: No internet connection. Please check your network.',
       cleanWord
     );
   }
@@ -434,8 +484,11 @@ export async function generateVocabularyFromAI(word: string): Promise<WordQuizPa
   let lastError: unknown = null;
 
   for (let attempt = 1; attempt <= maxAttempts; attempt++) {
-    const controller = new AbortController();
-    const timeoutId = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
+    if (options?.signal?.aborted) {
+      throw new DOMException('Aborted', 'AbortError');
+    }
+    const timeoutMs = attempt === 1 ? REQUEST_TIMEOUT_MS : 30000;
+    const { signal, cleanup } = combineAbortSignals(timeoutMs, options?.signal);
 
     try {
       const response = await fetch(`${base}/api/vocabulary/generate`, {
@@ -444,15 +497,15 @@ export async function generateVocabularyFromAI(word: string): Promise<WordQuizPa
           'Content-Type': 'application/json',
         },
         body: JSON.stringify({ word: cleanWord }),
-        signal: controller.signal,
+        signal,
       });
-      clearTimeout(timeoutId);
+      cleanup();
 
       const rawText = await response.text();
       let data: Record<string, unknown> | null = null;
       try {
         data = rawText ? JSON.parse(rawText) : null;
-      } catch (jsonErr) {
+      } catch {
         throw new GenerationError('MALFORMED_JSON', 'Malformed JSON: AI returned unparseable text format.', cleanWord);
       }
 
@@ -470,15 +523,26 @@ export async function generateVocabularyFromAI(word: string): Promise<WordQuizPa
 
       if (response.status === 429) {
         if (attempt < maxAttempts) {
-          await new Promise((r) => setTimeout(r, 1500 * attempt));
+          options?.onStatus?.('rate_limited');
+          await sleepWithAbort(2500 * attempt, options?.signal);
           continue;
         }
         throw new GenerationError('RATE_LIMIT', 'Rate limit (429): Groq API limit reached.', cleanWord);
       }
 
+      if (response.status === 502 || response.status === 503 || response.status === 504) {
+        if (attempt < maxAttempts) {
+          options?.onStatus?.('waking');
+          await sleepWithAbort(3000 * attempt, options?.signal);
+          continue;
+        }
+        throw new GenerationError('SERVER_ERROR', `Server is still waking up (${response.status}). Please retry in a moment.`, cleanWord);
+      }
+
       if (response.status >= 500) {
         if (attempt < maxAttempts) {
-          await new Promise((r) => setTimeout(r, 1500 * attempt));
+          options?.onStatus?.('retrying');
+          await sleepWithAbort(1500 * attempt, options?.signal);
           continue;
         }
         throw new GenerationError('SERVER_ERROR', `Server error (${response.status}): Backend temporarily busy.`, cleanWord);
@@ -487,7 +551,13 @@ export async function generateVocabularyFromAI(word: string): Promise<WordQuizPa
       const message = String(data?.error || `Request failed with HTTP ${response.status}`);
       throw new GenerationError('MISSING_FIELDS', message, cleanWord);
     } catch (err) {
-      clearTimeout(timeoutId);
+      cleanup();
+      if (options?.signal?.aborted) {
+        throw new DOMException('Aborted', 'AbortError');
+      }
+      if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+        throw new GenerationError('NETWORK_FAILURE', 'Offline: No internet connection. Please check your network.', cleanWord);
+      }
       lastError = err;
 
       // Don't retry if it's already a validated bad request / client error
@@ -496,7 +566,12 @@ export async function generateVocabularyFromAI(word: string): Promise<WordQuizPa
       }
 
       if (attempt < maxAttempts) {
-        await new Promise((r) => setTimeout(r, 1500 * attempt));
+        if (err && typeof err === 'object' && 'name' in err && err.name === 'AbortError') {
+          options?.onStatus?.('waking');
+        } else {
+          options?.onStatus?.('retrying');
+        }
+        await sleepWithAbort(2000 * attempt, options?.signal);
       }
     }
   }
@@ -507,25 +582,47 @@ export async function generateVocabularyFromAI(word: string): Promise<WordQuizPa
 
 /**
  * Generates vocabulary definitions for a small batch of up to 3 words.
- * Enforces a 40s timeout, up to 3 retries with exponential backoff, and separate error classification.
+ * Enforces a timeout, up to 3 retries with exponential backoff, cold-start waking handling,
+ * cancellation support, and separate error classification.
  * If the batch endpoint returns 404 (e.g. older backend deployment), automatically falls back
  * to generating the 3 words individually.
  */
 export async function generateVocabularyBatch(
-  words: string[]
-): Promise<{ successful: WordQuizPayload[]; failed: BulkWordFailure[] }> {
+  words: string[],
+  options?: GenerateVocabularyOptions
+): Promise<{ successful: WordQuizPayload[]; failed: BulkWordFailure[]; aborted?: boolean }> {
   if (!words || words.length === 0) {
     return { successful: [], failed: [] };
   }
 
   const targetWords = words.slice(0, 3); // Strictly up to 3 words
-  const base = getApiBaseUrl();
 
+  if (options?.signal?.aborted) {
+    return { successful: [], failed: [], aborted: true };
+  }
+
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+    return {
+      successful: [],
+      failed: targetWords.map((w) => ({
+        word: w,
+        type: 'NETWORK_FAILURE',
+        reason: 'Offline: No internet connection. Please check your network.',
+      })),
+    };
+  }
+
+  const base = getApiBaseUrl();
   const maxAttempts = 3;
+  let lastBatchFailure: BulkWordFailure | null = null;
+  let shouldFallbackToSingle = false;
 
   for (let attempt = 1; attempt <= maxAttempts; attempt++) {
-    const controller = new AbortController();
-    const timeoutId = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
+    if (options?.signal?.aborted) {
+      return { successful: [], failed: [], aborted: true };
+    }
+    const timeoutMs = attempt === 1 ? REQUEST_TIMEOUT_MS : 25000;
+    const { signal, cleanup } = combineAbortSignals(timeoutMs, options?.signal);
 
     try {
       const response = await fetch(`${base}/api/vocabulary/generate-batch`, {
@@ -534,20 +631,21 @@ export async function generateVocabularyBatch(
           'Content-Type': 'application/json',
         },
         body: JSON.stringify({ words: targetWords }),
-        signal: controller.signal,
+        signal,
       });
-      clearTimeout(timeoutId);
+      cleanup();
 
       // If the backend has not yet implemented or deployed the batch route, fallback to 1-by-1
       if (response.status === 404) {
-        break; // Drop through to fallback loop below
+        shouldFallbackToSingle = true;
+        break;
       }
 
       const rawText = await response.text();
       let data: { items?: unknown[] } | null = null;
       try {
         data = rawText ? JSON.parse(rawText) : null;
-      } catch (jsonErr) {
+      } catch {
         throw new GenerationError('MALFORMED_JSON', 'Malformed JSON: AI returned unparseable text format.');
       }
 
@@ -586,38 +684,110 @@ export async function generateVocabularyBatch(
 
       if (response.status === 429) {
         if (attempt < maxAttempts) {
-          await new Promise((r) => setTimeout(r, 1500 * attempt));
+          options?.onStatus?.('rate_limited');
+          await sleepWithAbort(2500 * attempt, options?.signal);
           continue;
         }
-        throw new GenerationError('RATE_LIMIT', 'Rate limit (429): Groq API limit reached.');
+        lastBatchFailure = {
+          word: targetWords[0],
+          type: 'RATE_LIMIT',
+          reason: 'Rate limit (429): Groq API limit reached. Retry in a moment.',
+        };
+        break;
+      }
+
+      if (response.status === 502 || response.status === 503 || response.status === 504) {
+        if (attempt < maxAttempts) {
+          options?.onStatus?.('waking');
+          await sleepWithAbort(3500 * attempt, options?.signal);
+          continue;
+        }
+        lastBatchFailure = {
+          word: targetWords[0],
+          type: 'SERVER_ERROR',
+          reason: `Server is waking up (${response.status}). Please retry in a moment.`,
+        };
+        break;
       }
 
       if (response.status >= 500) {
         if (attempt < maxAttempts) {
-          await new Promise((r) => setTimeout(r, 1500 * attempt));
+          options?.onStatus?.('retrying');
+          await sleepWithAbort(1500 * attempt, options?.signal);
           continue;
         }
-        throw new GenerationError('SERVER_ERROR', `Server error (${response.status}): Backend temporarily busy.`);
+        lastBatchFailure = {
+          word: targetWords[0],
+          type: 'SERVER_ERROR',
+          reason: `Server error (${response.status}): Backend temporarily busy.`,
+        };
+        break;
       }
 
-      throw new GenerationError('MISSING_FIELDS', `Batch request failed with HTTP ${response.status}`);
-    } catch {
-      clearTimeout(timeoutId);
+      lastBatchFailure = {
+        word: targetWords[0],
+        type: 'MISSING_FIELDS',
+        reason: `Batch request failed with HTTP ${response.status}`,
+      };
+      break;
+    } catch (err) {
+      cleanup();
+      if (options?.signal?.aborted) {
+        return { successful: [], failed: [], aborted: true };
+      }
+      if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+        return {
+          successful: [],
+          failed: targetWords.map((w) => ({
+            word: w,
+            type: 'NETWORK_FAILURE',
+            reason: 'Offline: No internet connection. Please check your network.',
+          })),
+        };
+      }
+      lastBatchFailure = classifyError(err, targetWords[0]);
       if (attempt < maxAttempts) {
-        await new Promise((r) => setTimeout(r, 1500 * attempt));
+        if (err && typeof err === 'object' && 'name' in err && err.name === 'AbortError') {
+          options?.onStatus?.('waking');
+        } else {
+          options?.onStatus?.('retrying');
+        }
+        try {
+          await sleepWithAbort(2000 * attempt, options?.signal);
+        } catch {
+          return { successful: [], failed: [], aborted: true };
+        }
       }
     }
   }
 
-  // Fallback: Process the 3 words individually with sequential safety
+  // If offline or rate-limited or 5xx/waking exhausted on batch endpoint, fail fast cleanly rather than multiplying timeouts 3x more!
+  if (!shouldFallbackToSingle && lastBatchFailure) {
+    return {
+      successful: [],
+      failed: targetWords.map((w) => ({
+        word: w,
+        type: lastBatchFailure!.type,
+        reason: lastBatchFailure!.reason,
+      })),
+    };
+  }
+
+  // Fallback (when /generate-batch returned 404): Process the 3 words individually with sequential safety
   const successful: WordQuizPayload[] = [];
   const failed: BulkWordFailure[] = [];
 
   for (const word of targetWords) {
+    if (options?.signal?.aborted) {
+      return { successful, failed, aborted: true };
+    }
     try {
-      const generated = await generateVocabularyFromAI(word);
+      const generated = await generateVocabularyFromAI(word, options);
       successful.push(generated);
     } catch (singleErr) {
+      if (options?.signal?.aborted) {
+        return { successful, failed, aborted: true };
+      }
       failed.push(classifyError(singleErr, word));
     }
   }

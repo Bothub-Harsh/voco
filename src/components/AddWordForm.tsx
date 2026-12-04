@@ -1,17 +1,24 @@
-import React, { useState, useEffect } from 'react';
-import { Plus, Loader2, AlertCircle, RotateCcw, Sparkles, PenTool, Save, Folder } from 'lucide-react';
+import React, { useState, useEffect, useRef } from 'react';
+import { Plus, Loader2, AlertCircle, RotateCcw, Sparkles, PenTool, Save, ListPlus } from 'lucide-react';
 import type { BackendStatus, WordSection } from '../types';
 import { ALL_WORDS_SECTION_ID } from '../db/indexedDb';
+import {
+  AddWordEntryMode,
+  getSavedAddWordEntryMode,
+  saveAddWordEntryMode,
+} from '../services/bulkAdd';
+import SectionPickerField from './SectionPickerField';
+import BulkAddPanel from './BulkAddPanel';
 
 interface AddWordFormProps {
-  onAddWord: (word: string, targetSectionId?: string) => Promise<void>;
+  onAddWord: (word: string, targetSectionIds?: string[] | string) => Promise<void>;
   onAddManualWord: (
     word: string,
     meaning: string,
     example?: string,
     hindiMeaning?: string,
     hindiExample?: string,
-    targetSectionId?: string
+    targetSectionIds?: string[] | string
   ) => Promise<void>;
   isLoading: boolean;
   error: string | null;
@@ -20,7 +27,11 @@ interface AddWordFormProps {
   backendStatus?: BackendStatus | null;
   onCheckBackend?: () => void;
   sections?: WordSection[];
+  sectionWordCounts?: Record<string, number>;
+  totalWordsCount?: number;
   defaultSectionId?: string;
+  onCreateSection?: (name: string) => Promise<WordSection>;
+  onBulkWordsCommitted?: () => Promise<void> | void;
 }
 
 export const AddWordForm: React.FC<AddWordFormProps> = ({
@@ -33,26 +44,45 @@ export const AddWordForm: React.FC<AddWordFormProps> = ({
   backendStatus,
   onCheckBackend,
   sections = [],
+  sectionWordCounts = {},
+  totalWordsCount,
   defaultSectionId,
+  onCreateSection,
+  onBulkWordsCommitted,
 }) => {
-  const [entryMode, setEntryMode] = useState<'ai' | 'manual'>('ai');
+  const [entryMode, setEntryMode] = useState<AddWordEntryMode>(() => getSavedAddWordEntryMode());
   const [inputWord, setInputWord] = useState('');
   const [manualMeaning, setManualMeaning] = useState('');
   const [manualExample, setManualExample] = useState('');
   const [manualHindiMeaning, setManualHindiMeaning] = useState('');
   const [manualHindiExample, setManualHindiExample] = useState('');
   const [validationError, setValidationError] = useState<string | null>(null);
+  const [isBulkRunning, setIsBulkRunning] = useState(false);
 
-  const userSections = sections.filter((s) => s.id !== ALL_WORDS_SECTION_ID);
-  const [targetSectionId, setTargetSectionId] = useState<string>(() => {
-    return defaultSectionId && defaultSectionId !== ALL_WORDS_SECTION_ID ? defaultSectionId : '';
-  });
+  const [selectedSectionIds, setSelectedSectionIds] = useState<string[]>(() =>
+    defaultSectionId && defaultSectionId !== ALL_WORDS_SECTION_ID ? [defaultSectionId] : []
+  );
+
+  const prevDefaultSectionIdRef = useRef<string | undefined>(defaultSectionId);
 
   useEffect(() => {
-    if (defaultSectionId && defaultSectionId !== ALL_WORDS_SECTION_ID) {
-      setTargetSectionId(defaultSectionId);
+    if (prevDefaultSectionIdRef.current !== defaultSectionId) {
+      prevDefaultSectionIdRef.current = defaultSectionId;
+      if (!isBulkRunning) {
+        if (defaultSectionId && defaultSectionId !== ALL_WORDS_SECTION_ID) {
+          setSelectedSectionIds([defaultSectionId]);
+        } else {
+          setSelectedSectionIds([]);
+        }
+      }
     }
-  }, [defaultSectionId]);
+  }, [defaultSectionId, isBulkRunning]);
+
+  const handleSelectMode = (mode: AddWordEntryMode) => {
+    setEntryMode(mode);
+    saveAddWordEntryMode(mode);
+    setValidationError(null);
+  };
 
   const handleAiSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -60,7 +90,7 @@ export const AddWordForm: React.FC<AddWordFormProps> = ({
     const trimmed = inputWord.trim();
     if (!trimmed || isLoading) return;
 
-    await onAddWord(trimmed, targetSectionId || undefined);
+    await onAddWord(trimmed, selectedSectionIds);
     if (!error) {
       setInputWord('');
     }
@@ -89,7 +119,7 @@ export const AddWordForm: React.FC<AddWordFormProps> = ({
       trimmedExample || undefined,
       manualHindiMeaning.trim() || undefined,
       manualHindiExample.trim() || undefined,
-      targetSectionId || undefined
+      selectedSectionIds
     );
     if (!error) {
       setInputWord('');
@@ -100,83 +130,115 @@ export const AddWordForm: React.FC<AddWordFormProps> = ({
     }
   };
 
+  const safeCreateSection =
+    onCreateSection ??
+    (async () => {
+      throw new Error('Creating sections is unavailable here.');
+    });
+
+  const safeBulkCommitted = onBulkWordsCommitted ?? (() => {});
+
   return (
-    <div className="bg-white dark:bg-[#1B1D25] rounded-2xl shadow-card border border-slate-300 dark:border-[#3E4452] p-4 sm:p-5 mb-4 transition-colors">
+    <div className="bg-[var(--voco-bg-card)] rounded-2xl shadow-card border border-[var(--voco-border)] p-4 sm:p-5 mb-4 transition-colors">
       {/* Section Header */}
-      <div className="flex items-center space-x-2 mb-3">
-        <div className="w-2 h-2 rounded-full bg-[#6554F5]" />
-        <h2 className="text-sm font-bold text-slate-900 dark:text-[#F1F1F5] tracking-tight">
-          Add a New Word
-        </h2>
-      </div>
-
-      {/* Compact Segmented Mode Switcher */}
-      <div className="bg-slate-100 dark:bg-[#15171E] p-1 rounded-xl mb-3 grid grid-cols-2 gap-1 border border-slate-250 border-slate-300/80 dark:border-[#3E4452]">
-        <button
-          type="button"
-          onClick={() => {
-            setEntryMode('ai');
-            setValidationError(null);
-          }}
-          disabled={isLoading}
-          className={`py-1.5 px-3 rounded-lg flex items-center justify-center space-x-1.5 text-xs font-semibold transition-all ${
-            entryMode === 'ai'
-              ? 'bg-white dark:bg-[#252834] text-[#6554F5] dark:text-[#9F91FF] shadow-xs ring-1 ring-slate-300 dark:ring-[#4F5568]'
-              : 'text-slate-600 dark:text-[#A5A8B5] hover:text-slate-900 dark:hover:text-white'
-          }`}
-        >
-          <Sparkles className="w-3.5 h-3.5 text-[#6554F5] shrink-0" />
-          <span className="truncate">AI Generate Meaning</span>
-        </button>
-
-        <button
-          type="button"
-          onClick={() => {
-            setEntryMode('manual');
-            setValidationError(null);
-          }}
-          disabled={isLoading}
-          className={`py-1.5 px-3 rounded-lg flex items-center justify-center space-x-1.5 text-xs font-semibold transition-all ${
-            entryMode === 'manual'
-              ? 'bg-white dark:bg-[#252834] text-[#6554F5] dark:text-[#9F91FF] shadow-xs ring-1 ring-slate-300 dark:ring-[#4F5568]'
-              : 'text-slate-600 dark:text-[#A5A8B5] hover:text-slate-900 dark:hover:text-white'
-          }`}
-        >
-          <PenTool className="w-3.5 h-3.5 text-[#6554F5] shrink-0" />
-          <span className="truncate">Write My Own Meaning</span>
-        </button>
-      </div>
-
-      {/* Optional Section Selector */}
-      {userSections.length > 0 && (
-        <div className="flex items-center gap-2 mb-3.5 px-1 py-1.5 bg-slate-50 dark:bg-[#15171E] rounded-xl border border-slate-200 dark:border-[#2E3341]">
-          <Folder className="w-3.5 h-3.5 text-slate-400 dark:text-zinc-400 shrink-0 ml-1.5" />
-          <label htmlFor="add-word-section-select" className="text-xs font-semibold text-slate-600 dark:text-zinc-300 shrink-0">
-            Section:
-          </label>
-          <select
-            id="add-word-section-select"
-            value={targetSectionId}
-            onChange={(e) => setTargetSectionId(e.target.value)}
-            className="flex-1 py-1 px-2 text-xs rounded-lg border border-slate-300 dark:border-[#3E4452] bg-white dark:bg-[#1B1D25] text-slate-800 dark:text-zinc-100 font-medium focus:outline-none focus:ring-1 focus:ring-[#8875F5] transition-all cursor-pointer"
+      <div className="flex items-center justify-between gap-2 mb-3">
+        <div className="flex items-center space-x-2">
+          <div className="w-2 h-2 rounded-full bg-[var(--voco-accent)]" />
+          <h2 className="text-sm font-bold text-[var(--voco-text-primary)] tracking-tight">
+            Add Words
+          </h2>
+        </div>
+        {isBulkRunning && entryMode !== 'bulk' && (
+          <button
+            type="button"
+            onClick={() => handleSelectMode('bulk')}
+            className="text-[11px] font-semibold px-2.5 py-1 rounded-full bg-[var(--voco-accent-soft)] text-[var(--voco-accent)] border border-[var(--voco-accent-border)] animate-pulse"
           >
-            <option value="">None (All Words only)</option>
-            {userSections.map((sec) => (
-              <option key={sec.id} value={sec.id}>
-                {sec.name}
-              </option>
-            ))}
-          </select>
+            Bulk adding in progress...
+          </button>
+        )}
+      </div>
+
+      {/* 3-Mode Segmented Control (scrollable on narrow screens, zero truncation) */}
+      <div
+        role="tablist"
+        aria-label="Word entry mode"
+        className="flex items-center gap-1.5 p-1 rounded-xl mb-3.5 overflow-x-auto bg-[var(--voco-bg-surface)] border border-[var(--voco-border)] no-scrollbar"
+      >
+        <button
+          type="button"
+          role="tab"
+          aria-selected={entryMode === 'ai'}
+          onClick={() => handleSelectMode('ai')}
+          disabled={isLoading}
+          data-testid="entry-mode-ai"
+          className={`flex-1 min-w-[92px] min-h-[44px] px-3 py-2 rounded-lg flex items-center justify-center gap-1.5 text-[13px] font-semibold whitespace-nowrap transition-all ${
+            entryMode === 'ai'
+              ? 'bg-[var(--voco-bg-card)] text-[var(--voco-accent)] shadow-xs ring-1 ring-[var(--voco-border)]'
+              : 'text-[var(--voco-text-secondary)] hover:text-[var(--voco-text-primary)]'
+          }`}
+        >
+          <Sparkles className="w-4 h-4 shrink-0" />
+          <span>AI</span>
+        </button>
+
+        <button
+          type="button"
+          role="tab"
+          aria-selected={entryMode === 'manual'}
+          onClick={() => handleSelectMode('manual')}
+          disabled={isLoading}
+          data-testid="entry-mode-manual"
+          className={`flex-1 min-w-[96px] min-h-[44px] px-3 py-2 rounded-lg flex items-center justify-center gap-1.5 text-[13px] font-semibold whitespace-nowrap transition-all ${
+            entryMode === 'manual'
+              ? 'bg-[var(--voco-bg-card)] text-[var(--voco-accent)] shadow-xs ring-1 ring-[var(--voco-border)]'
+              : 'text-[var(--voco-text-secondary)] hover:text-[var(--voco-text-primary)]'
+          }`}
+        >
+          <PenTool className="w-4 h-4 shrink-0" />
+          <span>Manual</span>
+        </button>
+
+        <button
+          type="button"
+          role="tab"
+          aria-selected={entryMode === 'bulk'}
+          onClick={() => handleSelectMode('bulk')}
+          disabled={isLoading}
+          data-testid="entry-mode-bulk"
+          className={`flex-1 min-w-[92px] min-h-[44px] px-3 py-2 rounded-lg flex items-center justify-center gap-1.5 text-[13px] font-semibold whitespace-nowrap transition-all ${
+            entryMode === 'bulk'
+              ? 'bg-[var(--voco-bg-card)] text-[var(--voco-accent)] shadow-xs ring-1 ring-[var(--voco-border)]'
+              : 'text-[var(--voco-text-secondary)] hover:text-[var(--voco-text-primary)]'
+          }`}
+        >
+          <ListPlus className="w-4 h-4 shrink-0" />
+          <span>Bulk</span>
+        </button>
+      </div>
+
+      {/* Section Picker for single-word AI & Manual modes */}
+      {entryMode !== 'bulk' && onCreateSection && (
+        <div className="mb-3.5">
+          <SectionPickerField
+            sections={sections}
+            sectionWordCounts={sectionWordCounts}
+            selectedSectionIds={selectedSectionIds}
+            onChange={setSelectedSectionIds}
+            onCreateSection={safeCreateSection}
+            totalWordsCount={totalWordsCount}
+            disabled={isLoading}
+          />
         </div>
       )}
 
       {/* AI Mode Form */}
-      {entryMode === 'ai' ? (
+      {entryMode === 'ai' && (
         <form onSubmit={handleAiSubmit} className="space-y-3">
           <div>
             <label
               htmlFor="word-input-ai"
-              className="block text-xs font-semibold text-slate-700 dark:text-[#F1F1F5] mb-1.5"
+              className="block text-xs font-semibold text-[var(--voco-text-secondary)] mb-1.5"
             >
               English Word
             </label>
@@ -188,7 +250,7 @@ export const AddWordForm: React.FC<AddWordFormProps> = ({
                 onChange={(e) => setInputWord(e.target.value)}
                 placeholder="e.g. Compassion, Serene..."
                 disabled={isLoading}
-                className="flex-1 px-3.5 py-2.5 text-sm rounded-xl border border-slate-300 dark:border-[#3E4452] bg-white dark:bg-[#15171E] focus:bg-white focus:dark:bg-[#15171E] focus:outline-none focus:ring-2 focus:ring-[#6554F5]/30 focus:border-[#6554F5] dark:focus:border-[#8875F5] transition-all text-slate-800 dark:text-[#F1F1F5] placeholder:text-slate-400 dark:placeholder:text-[#6B6E80] disabled:opacity-50 shadow-xs"
+                className="flex-1 min-h-[44px] px-3.5 py-2.5 text-sm rounded-xl border border-[var(--voco-border)] bg-[var(--voco-bg-surface)] focus:outline-none focus:ring-2 focus:ring-[var(--voco-accent)]/30 focus:border-[var(--voco-accent)] transition-all text-[var(--voco-text-primary)] placeholder:text-[var(--voco-text-muted)] disabled:opacity-50"
                 autoComplete="off"
                 autoCapitalize="none"
                 spellCheck="false"
@@ -196,7 +258,7 @@ export const AddWordForm: React.FC<AddWordFormProps> = ({
               <button
                 type="submit"
                 disabled={isLoading || !inputWord.trim()}
-                className="inline-flex items-center justify-center px-5 py-2.5 rounded-xl bg-[#6554F5] hover:bg-[#5243E4] active:bg-[#4334D0] disabled:bg-slate-200 disabled:dark:bg-zinc-800 disabled:text-slate-400 disabled:dark:text-zinc-600 disabled:cursor-not-allowed text-white font-semibold text-xs sm:text-sm transition-all shadow-xs shrink-0 min-w-[120px]"
+                className="inline-flex items-center justify-center min-h-[44px] px-5 py-2.5 rounded-xl bg-[var(--voco-accent)] hover:bg-[var(--voco-accent-hover)] disabled:opacity-45 disabled:cursor-not-allowed text-white font-semibold text-sm transition-all shadow-xs shrink-0 min-w-[120px]"
               >
                 {isLoading ? (
                   <>
@@ -212,30 +274,29 @@ export const AddWordForm: React.FC<AddWordFormProps> = ({
               </button>
             </div>
 
-            {/* Subtle Backend Waking / Unavailable Status */}
             {backendStatus?.state === 'waking' && !error && (
-              <div className="mt-2.5 px-3 py-2 bg-amber-50/70 dark:bg-amber-950/30 border border-amber-200/70 dark:border-amber-800/50 rounded-xl flex items-center space-x-2 text-[11px] text-amber-800 dark:text-amber-300">
+              <div className="mt-2.5 px-3 py-2 bg-amber-500/10 border border-amber-500/30 rounded-xl flex items-center space-x-2 text-[11px] text-amber-600 dark:text-amber-300">
                 <span className="relative flex h-2 w-2 shrink-0">
                   <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-amber-400 opacity-75"></span>
                   <span className="relative inline-flex rounded-full h-2 w-2 bg-amber-500"></span>
                 </span>
                 <span className="leading-tight">
-                  Backend is waking up... Render cloud service is starting. Words submitted now will process as soon as ready.
+                  Backend is waking up... Words submitted now will process as soon as ready.
                 </span>
               </div>
             )}
 
             {backendStatus?.state === 'unavailable' && !error && (
-              <div className="mt-2.5 px-3 py-2 bg-slate-100 dark:bg-[#1E222D] border border-slate-200 dark:border-[#3E4452] rounded-xl flex items-center justify-between text-[11px] text-slate-600 dark:text-slate-300">
+              <div className="mt-2.5 px-3 py-2 bg-[var(--voco-bg-surface)] border border-[var(--voco-border)] rounded-xl flex items-center justify-between text-[11px] text-[var(--voco-text-secondary)]">
                 <div className="flex items-center space-x-2 min-w-0">
-                  <AlertCircle className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+                  <AlertCircle className="w-3.5 h-3.5 text-[var(--voco-text-muted)] shrink-0" />
                   <span className="truncate">Backend unavailable. Please try again.</span>
                 </div>
                 {onCheckBackend && (
                   <button
                     type="button"
                     onClick={onCheckBackend}
-                    className="text-[11px] font-semibold text-[#6554F5] dark:text-[#8875F5] hover:underline shrink-0 ml-2"
+                    className="text-[11px] font-semibold text-[var(--voco-accent)] hover:underline shrink-0 ml-2"
                   >
                     Retry
                   </button>
@@ -244,13 +305,15 @@ export const AddWordForm: React.FC<AddWordFormProps> = ({
             )}
           </div>
         </form>
-      ) : (
-        /* Manual Mode Form */
+      )}
+
+      {/* Manual Mode Form */}
+      {entryMode === 'manual' && (
         <form onSubmit={handleManualSubmit} className="space-y-3">
           <div>
             <label
               htmlFor="word-input-manual"
-              className="block text-xs font-semibold text-slate-700 dark:text-[#F1F1F5] mb-1"
+              className="block text-xs font-semibold text-[var(--voco-text-secondary)] mb-1"
             >
               English Word
             </label>
@@ -261,7 +324,7 @@ export const AddWordForm: React.FC<AddWordFormProps> = ({
               onChange={(e) => setInputWord(e.target.value)}
               placeholder="e.g. Serene"
               disabled={isLoading}
-              className="w-full px-3.5 py-2.5 text-sm rounded-xl border border-slate-300 dark:border-[#3E4452] bg-white dark:bg-[#15171E] focus:bg-white focus:dark:bg-[#15171E] focus:outline-none focus:ring-2 focus:ring-[#6554F5]/30 focus:border-[#6554F5] transition-all text-slate-800 dark:text-[#F1F1F5] placeholder:text-slate-400 dark:placeholder:text-[#6B6E80] disabled:opacity-50 shadow-xs"
+              className="w-full min-h-[44px] px-3.5 py-2.5 text-sm rounded-xl border border-[var(--voco-border)] bg-[var(--voco-bg-surface)] focus:outline-none focus:ring-2 focus:ring-[var(--voco-accent)]/30 focus:border-[var(--voco-accent)] transition-all text-[var(--voco-text-primary)] placeholder:text-[var(--voco-text-muted)] disabled:opacity-50"
               autoComplete="off"
               autoCapitalize="none"
               spellCheck="false"
@@ -272,7 +335,7 @@ export const AddWordForm: React.FC<AddWordFormProps> = ({
           <div>
             <label
               htmlFor="meaning-input-manual"
-              className="block text-xs font-semibold text-slate-700 dark:text-[#F1F1F5] mb-1"
+              className="block text-xs font-semibold text-[var(--voco-text-secondary)] mb-1"
             >
               Meaning
             </label>
@@ -283,7 +346,7 @@ export const AddWordForm: React.FC<AddWordFormProps> = ({
               onChange={(e) => setManualMeaning(e.target.value)}
               placeholder="Write a clear, simple meaning..."
               disabled={isLoading}
-              className="w-full px-3.5 py-2 text-sm rounded-xl border border-slate-300 dark:border-[#3E4452] bg-white dark:bg-[#15171E] focus:bg-white focus:dark:bg-[#15171E] focus:outline-none focus:ring-2 focus:ring-[#6554F5]/30 focus:border-[#6554F5] transition-all text-slate-800 dark:text-[#F1F1F5] placeholder:text-slate-400 dark:placeholder:text-[#6B6E80] disabled:opacity-50 resize-none shadow-xs"
+              className="w-full px-3.5 py-2 text-sm rounded-xl border border-[var(--voco-border)] bg-[var(--voco-bg-surface)] focus:outline-none focus:ring-2 focus:ring-[var(--voco-accent)]/30 focus:border-[var(--voco-accent)] transition-all text-[var(--voco-text-primary)] placeholder:text-[var(--voco-text-muted)] disabled:opacity-50 resize-none"
               required
             />
           </div>
@@ -291,9 +354,9 @@ export const AddWordForm: React.FC<AddWordFormProps> = ({
           <div>
             <label
               htmlFor="example-input-manual"
-              className="block text-xs font-semibold text-slate-700 dark:text-[#F1F1F5] mb-1"
+              className="block text-xs font-semibold text-[var(--voco-text-secondary)] mb-1"
             >
-              Example Sentence <span className="text-slate-400 dark:text-[#A5A8B5] font-normal">(Optional)</span>
+              Example Sentence <span className="text-[var(--voco-text-muted)] font-normal">(Optional)</span>
             </label>
             <textarea
               id="example-input-manual"
@@ -302,16 +365,16 @@ export const AddWordForm: React.FC<AddWordFormProps> = ({
               onChange={(e) => setManualExample(e.target.value)}
               placeholder="e.g. The quiet lake was peaceful and serene."
               disabled={isLoading}
-              className="w-full px-3.5 py-2 text-sm rounded-xl border border-slate-300 dark:border-[#3E4452] bg-white dark:bg-[#15171E] focus:bg-white focus:dark:bg-[#15171E] focus:outline-none focus:ring-2 focus:ring-[#6554F5]/30 focus:border-[#6554F5] transition-all text-slate-800 dark:text-[#F1F1F5] placeholder:text-slate-400 dark:placeholder:text-[#6B6E80] disabled:opacity-50 resize-none shadow-xs"
+              className="w-full px-3.5 py-2 text-sm rounded-xl border border-[var(--voco-border)] bg-[var(--voco-bg-surface)] focus:outline-none focus:ring-2 focus:ring-[var(--voco-accent)]/30 focus:border-[var(--voco-accent)] transition-all text-[var(--voco-text-primary)] placeholder:text-[var(--voco-text-muted)] disabled:opacity-50 resize-none"
             />
           </div>
 
           <div>
             <label
               htmlFor="hindi-meaning-input-manual"
-              className="block text-xs font-semibold text-slate-700 dark:text-[#F1F1F5] mb-1"
+              className="block text-xs font-semibold text-[var(--voco-text-secondary)] mb-1"
             >
-              Hindi Meaning <span className="text-slate-400 dark:text-[#A5A8B5] font-normal">(Optional)</span>
+              Hindi Meaning <span className="text-[var(--voco-text-muted)] font-normal">(Optional)</span>
             </label>
             <textarea
               id="hindi-meaning-input-manual"
@@ -320,16 +383,16 @@ export const AddWordForm: React.FC<AddWordFormProps> = ({
               onChange={(e) => setManualHindiMeaning(e.target.value)}
               placeholder="e.g. शांत और स्थिर — अशांति से मुक्त।"
               disabled={isLoading}
-              className="w-full px-3.5 py-2 text-sm rounded-xl border border-slate-300 dark:border-[#3E4452] bg-white dark:bg-[#15171E] focus:bg-white focus:dark:bg-[#15171E] focus:outline-none focus:ring-2 focus:ring-[#6554F5]/30 focus:border-[#6554F5] transition-all text-slate-800 dark:text-[#F1F1F5] placeholder:text-slate-400 dark:placeholder:text-[#6B6E80] disabled:opacity-50 resize-none shadow-xs"
+              className="w-full px-3.5 py-2 text-sm rounded-xl border border-[var(--voco-border)] bg-[var(--voco-bg-surface)] focus:outline-none focus:ring-2 focus:ring-[var(--voco-accent)]/30 focus:border-[var(--voco-accent)] transition-all text-[var(--voco-text-primary)] placeholder:text-[var(--voco-text-muted)] disabled:opacity-50 resize-none"
             />
           </div>
 
           <div>
             <label
               htmlFor="hindi-example-input-manual"
-              className="block text-xs font-semibold text-slate-700 dark:text-[#F1F1F5] mb-1"
+              className="block text-xs font-semibold text-[var(--voco-text-secondary)] mb-1"
             >
-              Hindi Example <span className="text-slate-400 dark:text-[#A5A8B5] font-normal">(Optional)</span>
+              Hindi Example <span className="text-[var(--voco-text-muted)] font-normal">(Optional)</span>
             </label>
             <textarea
               id="hindi-example-input-manual"
@@ -338,7 +401,7 @@ export const AddWordForm: React.FC<AddWordFormProps> = ({
               onChange={(e) => setManualHindiExample(e.target.value)}
               placeholder="e.g. वह शांत झील के किनारे बैठा था।"
               disabled={isLoading}
-              className="w-full px-3.5 py-2 text-sm rounded-xl border border-slate-300 dark:border-[#3E4452] bg-white dark:bg-[#15171E] focus:bg-white focus:dark:bg-[#15171E] focus:outline-none focus:ring-2 focus:ring-[#6554F5]/30 focus:border-[#6554F5] transition-all text-slate-800 dark:text-[#F1F1F5] placeholder:text-slate-400 dark:placeholder:text-[#6B6E80] disabled:opacity-50 resize-none shadow-xs"
+              className="w-full px-3.5 py-2 text-sm rounded-xl border border-[var(--voco-border)] bg-[var(--voco-bg-surface)] focus:outline-none focus:ring-2 focus:ring-[var(--voco-accent)]/30 focus:border-[var(--voco-accent)] transition-all text-[var(--voco-text-primary)] placeholder:text-[var(--voco-text-muted)] disabled:opacity-50 resize-none"
             />
           </div>
 
@@ -346,7 +409,7 @@ export const AddWordForm: React.FC<AddWordFormProps> = ({
             <button
               type="submit"
               disabled={isLoading || !inputWord.trim() || !manualMeaning.trim()}
-              className="inline-flex items-center justify-center px-5 py-2.5 rounded-xl bg-[#6554F5] hover:bg-[#5243E4] active:bg-[#4334D0] disabled:bg-slate-200 disabled:dark:bg-zinc-800 disabled:text-slate-400 disabled:dark:text-zinc-600 disabled:cursor-not-allowed text-white font-semibold text-xs sm:text-sm transition-all shadow-xs min-w-[120px]"
+              className="inline-flex items-center justify-center min-h-[44px] px-5 py-2.5 rounded-xl bg-[var(--voco-accent)] hover:bg-[var(--voco-accent-hover)] disabled:opacity-45 disabled:cursor-not-allowed text-white font-semibold text-sm transition-all shadow-xs min-w-[120px]"
             >
               {isLoading ? (
                 <>
@@ -355,7 +418,7 @@ export const AddWordForm: React.FC<AddWordFormProps> = ({
                 </>
               ) : (
                 <>
-                  <Save className="w-4 h-4 mr-1" />
+                  <Save className="w-4 h-4 mr-1.5" />
                   <span>Save Word</span>
                 </>
               )}
@@ -364,17 +427,32 @@ export const AddWordForm: React.FC<AddWordFormProps> = ({
         </form>
       )}
 
-      {/* Validation Error */}
-      {validationError && (
-        <div className="mt-3 p-2.5 bg-rose-50 dark:bg-rose-950/40 border border-rose-200/80 dark:border-rose-800/60 rounded-xl text-xs text-rose-700 dark:text-rose-300 flex items-center space-x-2">
+      {/* Bulk Mode Panel (stays mounted so in-flight batch runs keep progressing across mode/tab switches) */}
+      <div className={entryMode === 'bulk' ? 'block' : 'hidden'}>
+        <BulkAddPanel
+          sections={sections}
+          sectionWordCounts={sectionWordCounts}
+          selectedSectionIds={selectedSectionIds}
+          onChangeSectionIds={setSelectedSectionIds}
+          onCreateSection={safeCreateSection}
+          totalWordsCount={totalWordsCount}
+          onWordsCommitted={safeBulkCommitted}
+          onRunningChange={setIsBulkRunning}
+          variant="inline"
+        />
+      </div>
+
+      {/* Validation Error for AI & Manual modes */}
+      {entryMode !== 'bulk' && validationError && (
+        <div className="mt-3 p-2.5 bg-rose-500/10 border border-rose-500/30 rounded-xl text-xs text-rose-500 flex items-center space-x-2">
           <AlertCircle className="w-4 h-4 text-rose-500 shrink-0" />
           <span>{validationError}</span>
         </div>
       )}
 
-      {/* Error banner with retry */}
-      {error && !isLoading && (
-        <div className="mt-3 p-3 bg-rose-50 dark:bg-rose-950/40 border border-rose-200/80 dark:border-rose-800/60 rounded-xl flex items-start justify-between gap-2 text-rose-800 dark:text-rose-300">
+      {/* Error banner with retry for AI & Manual modes */}
+      {entryMode !== 'bulk' && error && !isLoading && (
+        <div className="mt-3 p-3 bg-rose-500/10 border border-rose-500/30 rounded-xl flex items-start justify-between gap-2 text-rose-500">
           <div className="flex items-start space-x-2 min-w-0">
             <AlertCircle className="w-4 h-4 text-rose-500 shrink-0 mt-0.5" />
             <span className="text-xs break-words leading-snug">{error}</span>
@@ -383,7 +461,7 @@ export const AddWordForm: React.FC<AddWordFormProps> = ({
             <button
               type="button"
               onClick={onRetry}
-              className="inline-flex items-center px-2.5 py-1 bg-rose-600 hover:bg-rose-700 text-white text-xs font-semibold rounded-lg transition-colors shrink-0 shadow-xs mt-0.5"
+              className="inline-flex items-center min-h-[36px] px-2.5 py-1 bg-rose-600 hover:bg-rose-700 text-white text-xs font-semibold rounded-lg transition-colors shrink-0 shadow-xs mt-0.5"
             >
               <RotateCcw className="w-3 h-3 mr-1" />
               <span>Retry</span>

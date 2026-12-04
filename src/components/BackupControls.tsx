@@ -1,20 +1,35 @@
-import React, { useRef, useState } from 'react';
-import { Download, Upload, FileText, AlertCircle, CheckCircle2, X } from 'lucide-react';
+import React, { useEffect, useRef, useState, useCallback } from 'react';
+import { Download, Upload, FileText, AlertCircle, CheckCircle2, X, Image as ImageIcon } from 'lucide-react';
 import { Capacitor } from '@capacitor/core';
-import { exportBackupJson, importBackupJson } from '../db/indexedDb';
+import {
+  exportBackupJson,
+  importBackupJson,
+  getMorningImagesStorageStats,
+  MORNING_IMAGES_UPDATED_EVENT,
+} from '../db/indexedDb';
+import { formatStorageBytes } from '../services/morningImages';
 import { VocoScheduler } from '../services/notifications';
+import type { WordSection } from '../types';
 import { BulkAddModal } from './BulkAddModal';
 
 interface BackupControlsProps {
   totalWords: number;
   onRefreshWords: () => Promise<unknown>;
   onStatusChange: (message: string, isError?: boolean) => void;
+  sections?: WordSection[];
+  sectionWordCounts?: Record<string, number>;
+  defaultSectionId?: string;
+  onCreateSection?: (name: string) => Promise<WordSection>;
 }
 
 export const BackupControls: React.FC<BackupControlsProps> = ({
   totalWords,
   onRefreshWords,
   onStatusChange,
+  sections = [],
+  sectionWordCounts = {},
+  defaultSectionId,
+  onCreateSection,
 }) => {
   const fileInputRef = useRef<HTMLInputElement>(null);
   const [showBulkModal, setShowBulkModal] = useState(false);
@@ -23,14 +38,50 @@ export const BackupControls: React.FC<BackupControlsProps> = ({
   const [isExporting, setIsExporting] = useState(false);
   const [exportSuccess, setExportSuccess] = useState<string | null>(null);
   const [exportError, setExportError] = useState<string | null>(null);
+  const [includeImages, setIncludeImages] = useState(true);
+  const [imageStats, setImageStats] = useState<{ count: number; totalBytes: number }>({
+    count: 0,
+    totalBytes: 0,
+  });
+
+  const refreshImageStats = useCallback(async () => {
+    try {
+      const stats = await getMorningImagesStorageStats();
+      setImageStats({ count: stats.count, totalBytes: stats.totalBytes });
+    } catch {
+      // Ignore stats error
+    }
+  }, []);
+
+  useEffect(() => {
+    refreshImageStats();
+    window.addEventListener(MORNING_IMAGES_UPDATED_EVENT, refreshImageStats);
+    return () => {
+      window.removeEventListener(MORNING_IMAGES_UPDATED_EVENT, refreshImageStats);
+    };
+  }, [refreshImageStats]);
+
+  // Base64 JSON expansion is roughly ~1.34x raw compressed blob bytes
+  const estimatedJsonImageBytes = Math.round(imageStats.totalBytes * 1.34);
 
   const handleExport = async () => {
+    const exportingImages = includeImages && imageStats.count > 0;
+    if (exportingImages) {
+      const approxSize = formatStorageBytes(estimatedJsonImageBytes);
+      const confirmed = window.confirm(
+        `This backup includes ${imageStats.count} Morning Note ${
+          imageStats.count === 1 ? 'image' : 'images'
+        } (about ${approxSize} added to the backup file). Large files may take a moment to export. Continue?`
+      );
+      if (!confirmed) return;
+    }
+
     setIsExporting(true);
     setExportSuccess(null);
     setExportError(null);
 
     try {
-      const jsonContent = await exportBackupJson();
+      const jsonContent = await exportBackupJson({ includeImages: exportingImages });
       const now = new Date().toISOString().split('T')[0];
       const fileName = `Voco_Backup_${now}.json`;
 
@@ -120,6 +171,16 @@ export const BackupControls: React.FC<BackupControlsProps> = ({
             result.sectionsImported === 1 ? '' : 's'
           } imported.`;
         }
+        if (result.imagesImported && result.imagesImported > 0) {
+          summaryMsg += ` ${result.imagesImported} morning image${
+            result.imagesImported === 1 ? '' : 's'
+          } imported.`;
+        }
+        if (result.imagesSkipped && result.imagesSkipped > 0) {
+          summaryMsg += ` ${result.imagesSkipped} image${
+            result.imagesSkipped === 1 ? '' : 's'
+          } skipped${result.imageLimitReached ? ' (limit/duplicate)' : ' (already saved)'}.`;
+        }
         if (result.skippedCount > 0) {
           summaryMsg += ` ${result.skippedCount} duplicate${
             result.skippedCount === 1 ? '' : 's'
@@ -131,6 +192,7 @@ export const BackupControls: React.FC<BackupControlsProps> = ({
           } ignored.`;
         }
 
+        await refreshImageStats();
         setImportSummary(summaryMsg);
         onStatusChange(`Imported ${result.importedCount} words locally`);
       } catch (err) {
@@ -148,14 +210,45 @@ export const BackupControls: React.FC<BackupControlsProps> = ({
 
   return (
     <div className="space-y-2.5">
+      {/* Include Morning Note Images Option (shown when images exist) */}
+      {imageStats.count > 0 && (
+        <label
+          className="flex items-center justify-between gap-2 px-3.5 py-2.5 rounded-2xl border cursor-pointer min-h-[44px]"
+          style={{
+            backgroundColor: 'var(--voco-bg-card)',
+            borderColor: 'var(--voco-border-subtle, var(--voco-border))',
+          }}
+        >
+          <div className="flex items-center gap-2.5 min-w-0">
+            <ImageIcon className="w-4 h-4 shrink-0" style={{ color: 'var(--voco-accent)' }} />
+            <div className="min-w-0">
+              <p className="text-xs font-semibold truncate" style={{ color: 'var(--voco-text-primary)' }}>
+                Include Morning Note images
+              </p>
+              <p className="text-[10px]" style={{ color: 'var(--voco-text-muted)' }}>
+                {imageStats.count} {imageStats.count === 1 ? 'image' : 'images'} • ~{formatStorageBytes(estimatedJsonImageBytes)} in backup
+              </p>
+            </div>
+          </div>
+          <input
+            type="checkbox"
+            data-testid="backup-include-images-toggle"
+            checked={includeImages}
+            onChange={(e) => setIncludeImages(e.target.checked)}
+            className="w-4 h-4 rounded shrink-0 cursor-pointer"
+            style={{ accentColor: 'var(--voco-accent)' }}
+          />
+        </label>
+      )}
+
       {/* 3 Visual Actions: Export, Import, Add Text */}
       <div className="grid grid-cols-3 gap-2">
         <button
           type="button"
           onClick={handleExport}
-          disabled={totalWords === 0 || isExporting}
+          disabled={(totalWords === 0 && imageStats.count === 0) || isExporting}
           className="flex flex-col items-center justify-center p-3 rounded-2xl border border-slate-300 dark:border-[#3E4452] hover:border-slate-400 dark:hover:border-[#4F5568] bg-white dark:bg-[#1B1D25] hover:bg-slate-50 dark:hover:bg-[#252834] active:scale-[0.98] disabled:opacity-40 disabled:cursor-not-allowed transition-all shadow-xs group"
-          title={totalWords === 0 ? 'Save at least one word to export' : 'Export vocabulary to JSON'}
+          title={totalWords === 0 && imageStats.count === 0 ? 'Save a word or image to export' : 'Export vocabulary to JSON'}
         >
           <div className="w-9 h-9 rounded-xl bg-indigo-50 dark:bg-[#6554F5]/15 text-[#6554F5] dark:text-[#8875F5] flex items-center justify-center mb-1.5 group-hover:scale-105 transition-transform">
             <Download className="w-4 h-4" />
@@ -283,6 +376,11 @@ export const BackupControls: React.FC<BackupControlsProps> = ({
         isOpen={showBulkModal}
         onClose={() => setShowBulkModal(false)}
         onWordsAdded={onRefreshWords}
+        sections={sections}
+        sectionWordCounts={sectionWordCounts}
+        defaultSectionId={defaultSectionId}
+        onCreateSection={onCreateSection}
+        totalWordsCount={totalWords}
       />
     </div>
   );

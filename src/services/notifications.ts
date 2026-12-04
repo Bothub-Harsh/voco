@@ -80,6 +80,20 @@ interface VocoSchedulerPlugin {
   // Strict mode
   setStrictMode(options: { enabled: boolean }): Promise<{ success: boolean; enabled: boolean }>;
   getStrictMode(): Promise<{ enabled: boolean }>;
+  solveStrictWord(options: { wordId: string }): Promise<{
+    success: boolean;
+    wordId: string;
+    visibleCount: number;
+    overflowCount: number;
+  }>;
+  getStrictState(): Promise<{
+    isStrict: boolean;
+    visibleCount: number;
+    overflowCount: number;
+    totalPending: number;
+    pending: Array<{ wordId: string; wordText: string; visible: boolean; notifId: number }>;
+  }>;
+  reconcileStrict(): Promise<{ success: boolean }>;
   // TTS
   speak(options: { text: string; lang?: string }): Promise<{ success: boolean }>;
   stopSpeech(): Promise<{ success: boolean }>;
@@ -581,6 +595,10 @@ export async function scheduleNativeReminders(
       words: wordsData,
     });
 
+    if (result && result.success === false) {
+      return false;
+    }
+
     if (result && result.nextTrigger) {
       setNextReminderTimestamp(result.nextTrigger);
     } else {
@@ -598,13 +616,20 @@ export async function scheduleNativeReminders(
 }
 
 /**
- * Updates the native Android persisted word bank so subsequent reminders rotate new words.
+ * Updates the native Android persisted word bank so subsequent reminders rotate new words
+ * and prunes queued/strict words no longer in the selected pool.
  */
 export async function syncWordsWithNativeScheduler(words: VocabularyWord[]): Promise<void> {
-  if (!Capacitor.isNativePlatform() || words.length === 0) return;
+  if (!Capacitor.isNativePlatform()) return;
   try {
+    const seenIds = new Set<string>();
+    const uniqueWords = words.filter((w) => {
+      if (!w.id || seenIds.has(w.id)) return false;
+      seenIds.add(w.id);
+      return true;
+    });
     const wordsData = JSON.stringify(
-      words.map((w) => ({
+      uniqueWords.map((w) => ({
         id: w.id,
         word: w.word,
         meaning: w.meaning,
@@ -848,6 +873,7 @@ export const DEFAULT_DAILY_SCHEDULE: DailyScheduleConfig = {
   morningNoteTitle: 'Good morning',
   morningNoteText: '',
   morningNotePersistent: true,
+  morningNoteShuffleImages: false,
 };
 
 /**
@@ -1030,6 +1056,7 @@ export function getDailyScheduleConfig(): DailyScheduleConfig {
       morningNoteTitle: parsed.morningNoteTitle !== undefined ? parsed.morningNoteTitle : 'Good morning',
       morningNoteText: parsed.morningNoteText || '',
       morningNotePersistent: parsed.morningNotePersistent !== false,
+      morningNoteShuffleImages: Boolean(parsed.morningNoteShuffleImages),
     };
   } catch {
     return { ...DEFAULT_DAILY_SCHEDULE };
@@ -1078,6 +1105,7 @@ export async function syncDailyScheduleFromNative(): Promise<DailyScheduleConfig
     try {
       parsedDays = JSON.parse(native.days);
     } catch {}
+    const localCfg = getDailyScheduleConfig();
     const config: DailyScheduleConfig = {
       enabled: native.enabled,
       startTime: native.startTime || '08:00',
@@ -1088,6 +1116,7 @@ export async function syncDailyScheduleFromNative(): Promise<DailyScheduleConfig
       morningNoteTitle: native.morningNoteTitle !== undefined ? native.morningNoteTitle : 'Good morning',
       morningNoteText: native.morningNoteText || '',
       morningNotePersistent: native.morningNotePersistent !== false,
+      morningNoteShuffleImages: Boolean(localCfg.morningNoteShuffleImages),
     };
     setDailyScheduleConfig(config);
     return config;
