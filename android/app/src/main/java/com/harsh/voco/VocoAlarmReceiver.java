@@ -36,6 +36,17 @@ public class VocoAlarmReceiver extends BroadcastReceiver {
 
     @Override
     public void onReceive(Context context, Intent intent) {
+        final PendingResult pendingResult = goAsync();
+        new Thread(() -> {
+            try {
+                handleReceive(context, intent);
+            } finally {
+                pendingResult.finish();
+            }
+        }).start();
+    }
+
+    private void handleReceive(Context context, Intent intent) {
         if (intent != null && ACTION_NOTIFICATION_DISMISSED.equals(intent.getAction())) {
             int dismissedNotifId = intent.getIntExtra(VocoQuizDialogActivity.EXTRA_NOTIFICATION_ID, -1);
             String dismissedWordId = intent.getStringExtra(VocoQuizDialogActivity.EXTRA_WORD_ID);
@@ -85,6 +96,71 @@ public class VocoAlarmReceiver extends BroadcastReceiver {
             return;
         }
 
+        if (intent != null && "com.harsh.voco.TEST_SET_STRICT_MODE".equals(intent.getAction())) {
+            boolean enabled = intent.getBooleanExtra("enabled", true);
+            VocoAlarmScheduler.setStrictMode(context, enabled);
+            Log.d(TAG, "[TEST] Handled TEST_SET_STRICT_MODE: enabled=" + enabled);
+            return;
+        }
+
+        if (intent != null && "com.harsh.voco.TEST_ADD_WORDS".equals(intent.getAction())) {
+            int count = intent.getIntExtra("count", 45);
+            String prefix = intent.getStringExtra("prefix");
+            if (prefix == null) prefix = "word_test_";
+            android.app.NotificationManager nm = (android.app.NotificationManager) context.getSystemService(Context.NOTIFICATION_SERVICE);
+            List<JSONObject> batch = new ArrayList<>();
+            for (int i = 1; i <= count; i++) {
+                String wordId = prefix + i;
+                String wordText = "StrictWord" + i;
+                try {
+                    JSONObject testItem = new JSONObject();
+                    testItem.put("wordId", wordId);
+                    testItem.put("wordText", wordText);
+                    testItem.put("meaning", "Meaning of word " + i);
+                    testItem.put("example", "Example of word " + i);
+                    testItem.put("hindiMeaning", "अर्थ " + i);
+                    testItem.put("hindiExample", "उदाहरण " + i);
+                    testItem.put("correctIndex", 0);
+                    testItem.put("isTest", false);
+                    JSONArray optArr = new JSONArray();
+                    optArr.put("Meaning of word " + i);
+                    optArr.put("Opt B");
+                    optArr.put("Opt C");
+                    optArr.put("Opt D");
+                    testItem.put("options", optArr);
+                    batch.add(testItem);
+                } catch (Exception ignored) {}
+            }
+            VocoAlarmScheduler.addStrictPendingWords(context, batch);
+            for (JSONObject item : batch) {
+                if (item.optBoolean("visible", false)) {
+                    int notifId = item.optInt("notifId", -1);
+                    android.app.Notification n = VocoAlarmScheduler.buildStrictWordNotification(context, item, false /* quiet */);
+                    if (nm != null && n != null && notifId != -1) {
+                        nm.notify(notifId, n);
+                        try {
+                            Thread.sleep(220);
+                        } catch (InterruptedException ignored) {}
+                    }
+                }
+            }
+            int total = VocoAlarmScheduler.getStrictPendingCount(context);
+            VocoAlarmScheduler.updateStrictGroupSummary(context, total);
+            VocoAlarmScheduler.startStrictForegroundService(context);
+            VocoAlarmScheduler.scheduleStrictReconcileAlarm(context);
+            Log.d(TAG, "[TEST] Handled TEST_ADD_WORDS: added " + count + " words");
+            return;
+        }
+
+        if (intent != null && "com.harsh.voco.TEST_SOLVE_WORD".equals(intent.getAction())) {
+            String wordId = intent.getStringExtra("wordId");
+            if (wordId != null && !wordId.isEmpty()) {
+                VocoAlarmScheduler.markStrictWordSolved(context, wordId);
+                Log.d(TAG, "[TEST] Handled TEST_SOLVE_WORD: solved " + wordId);
+            }
+            return;
+        }
+
         String action = intent != null ? intent.getAction() : null;
 
         // ── Daily Schedule Triggers ──
@@ -128,15 +204,7 @@ public class VocoAlarmReceiver extends BroadcastReceiver {
             // 1. Reconcile existing pending notifications against active status
             VocoAlarmScheduler.reconcileStrictNotifications(context);
 
-            // 2. Check strict cap
-            int pendingCount = VocoAlarmScheduler.getStrictPendingCount(context);
-            if (pendingCount >= VocoAlarmScheduler.STRICT_CAP) {
-                Log.d(TAG, "[VOCO_STRICT] Pending count (" + pendingCount + ") reached STRICT_CAP (" + VocoAlarmScheduler.STRICT_CAP + "). Pausing new word addition.");
-                scheduleNextIntervalAlarm(context, prefs, intervalMins, currentGen);
-                return;
-            }
-
-            // 3. Select a candidate word not already in the strict pending list
+            // 2. Select a candidate word not already in the strict pending list (no cap on pending)
             String wordsJson = prefs.getString(VocoAlarmScheduler.KEY_WORDS, "[]");
             try {
                 JSONArray arr = new JSONArray(wordsJson);

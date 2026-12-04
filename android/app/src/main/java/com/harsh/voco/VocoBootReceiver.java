@@ -12,6 +12,17 @@ public class VocoBootReceiver extends BroadcastReceiver {
 
     @Override
     public void onReceive(Context context, Intent intent) {
+        final PendingResult pendingResult = goAsync();
+        new Thread(() -> {
+            try {
+                handleBoot(context, intent);
+            } finally {
+                pendingResult.finish();
+            }
+        }).start();
+    }
+
+    private void handleBoot(Context context, Intent intent) {
         String action = intent != null ? intent.getAction() : null;
         Log.d(TAG, "System event received in VocoBootReceiver: " + action);
 
@@ -37,14 +48,14 @@ public class VocoBootReceiver extends BroadcastReceiver {
 
             VocoAlarmScheduler.scheduleNextAlarm(context, targetElapsed, intervalMins, newGeneration);
             Log.d(TAG, "Restored active Voco reminders on " + action + " with gen=" + newGeneration + ". Next in " + intervalMins + " mins.");
-
-            // 3. In Strict Mode, restore any pending strict notifications via reconciliation
-            if (VocoAlarmScheduler.isStrictMode(context)) {
-                Log.d(TAG, "Reconciling strict reminder notifications on system boot");
-                VocoAlarmScheduler.reconcileStrictNotifications(context);
-            }
         } else if (!scheduleEnabled) {
             Log.d(TAG, "Neither reminders nor daily schedule were active. No alarms scheduled.");
+        }
+
+        // 3. In Strict Mode, restore any pending strict notifications via reconciliation
+        if (VocoAlarmScheduler.isStrictMode(context)) {
+            Log.d(TAG, "Reconciling strict reminder notifications on system boot");
+            VocoAlarmScheduler.reconcileStrictNotifications(context);
         }
 
         // 4. In Daily Schedule, restore persistent morning note if unread

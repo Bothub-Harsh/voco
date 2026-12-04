@@ -100,6 +100,7 @@ public class VocoQuizDialogActivity extends AppCompatActivity {
         });
 
         readIntentData(getIntent());
+        VocoAlarmScheduler.setOpenQuizWordId(this, wordId);
 
         initThemeAndStyles();
         initViews();
@@ -111,6 +112,7 @@ public class VocoQuizDialogActivity extends AppCompatActivity {
         super.onNewIntent(intent);
         setIntent(intent);
         readIntentData(intent);
+        VocoAlarmScheduler.setOpenQuizWordId(this, wordId);
 
         notificationId = intent.getIntExtra(EXTRA_NOTIFICATION_ID, -1);
         NotificationManager nm = (NotificationManager) getSystemService(Context.NOTIFICATION_SERVICE);
@@ -141,8 +143,17 @@ public class VocoQuizDialogActivity extends AppCompatActivity {
     @Override
     protected void onResume() {
         super.onResume();
+        VocoAlarmScheduler.setOpenQuizWordId(this, wordId);
         // Recalculate button state whenever activity regains focus
         updateBottomButton();
+    }
+
+    @Override
+    protected void onDestroy() {
+        if (isFinishing()) {
+            VocoAlarmScheduler.clearOpenQuizWordIdIfMatches(this, wordId);
+        }
+        super.onDestroy();
     }
 
     private void readIntentData(Intent intent) {
@@ -377,6 +388,7 @@ public class VocoQuizDialogActivity extends AppCompatActivity {
             hindiExample = nextItem.optString("hindiExample", "");
             notificationId = nextItem.optInt("notifId", -1);
             currentWordSolved = false;
+            VocoAlarmScheduler.setOpenQuizWordId(this, wordId);
 
             resetToFront();
             populateCardData();
@@ -413,6 +425,7 @@ public class VocoQuizDialogActivity extends AppCompatActivity {
         hindiExample = nextItem.optString("hindiExample", "");
         notificationId = nextNotifId;
         currentWordSolved = false;
+        VocoAlarmScheduler.setOpenQuizWordId(this, wordId);
 
         resetToFront();
         populateCardData();
@@ -424,6 +437,7 @@ public class VocoQuizDialogActivity extends AppCompatActivity {
      */
     private void completeAndDismissQuiz() {
         currentWordSolved = true;
+        VocoAlarmScheduler.clearOpenQuizWordIdIfMatches(this, wordId);
         if (VocoAlarmScheduler.isStrictMode(this)) {
             VocoAlarmScheduler.markStrictWordSolved(this, wordId);
         } else {
@@ -487,6 +501,7 @@ public class VocoQuizDialogActivity extends AppCompatActivity {
     }
 
     private void dismissQuiz() {
+        VocoAlarmScheduler.clearOpenQuizWordIdIfMatches(this, wordId);
         if (VocoAlarmScheduler.isStrictMode(this)) {
             if (currentWordSolved) {
                 VocoAlarmScheduler.markStrictWordSolved(this, wordId);

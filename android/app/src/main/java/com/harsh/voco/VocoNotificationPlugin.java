@@ -1,6 +1,8 @@
 package com.harsh.voco;
 
 import android.Manifest;
+import android.app.Notification;
+import android.app.NotificationManager;
 import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
@@ -23,12 +25,9 @@ import java.io.File;
 import java.io.FileWriter;
 import java.util.Locale;
 
-@CapacitorPlugin(
-    name = "VocoNotificationScheduler",
-    permissions = {
+@CapacitorPlugin(name = "VocoNotificationScheduler", permissions = {
         @Permission(strings = { Manifest.permission.POST_NOTIFICATIONS }, alias = "notifications")
-    }
-)
+})
 public class VocoNotificationPlugin extends Plugin {
     private static final String TAG = "VocoNotificationPlugin";
 
@@ -98,7 +97,9 @@ public class VocoNotificationPlugin extends Plugin {
     public void startReminders(PluginCall call) {
         Integer intervalObj = call.getInt("intervalMinutes");
         int intervalMins = (intervalObj != null) ? intervalObj : 5;
-        if (intervalMins < 1) intervalMins = 1;
+        if (intervalMins < 1) {
+            intervalMins = 1;
+        }
 
         String wordsJson = call.getString("words", "[]");
 
@@ -108,6 +109,13 @@ public class VocoNotificationPlugin extends Plugin {
         VocoAlarmScheduler.getPrefs(ctx).edit().remove(VocoAlarmScheduler.KEY_SCHEDULE_PAUSED_DATE).apply();
 
         long generation = VocoAlarmScheduler.startReminderChain(ctx, intervalMins, wordsJson);
+        if (generation < 0) {
+            JSObject ret = new JSObject();
+            ret.put("success", false);
+            ret.put("error", "Empty word pool");
+            call.resolve(ret);
+            return;
+        }
         long wallClockTarget = System.currentTimeMillis() + (intervalMins * 60 * 1000L);
 
         JSObject ret = new JSObject();
@@ -134,7 +142,8 @@ public class VocoNotificationPlugin extends Plugin {
             java.util.Set<Integer> allowedDays = VocoAlarmScheduler.parseDaysSet(daysJson);
 
             java.util.Calendar cal = java.util.Calendar.getInstance();
-            boolean isInside = VocoAlarmScheduler.isInsideScheduleWindow(cal, startParts[0], startParts[1], endParts[0], endParts[1], allowedDays);
+            boolean isInside = VocoAlarmScheduler.isInsideScheduleWindow(cal, startParts[0], startParts[1], endParts[0],
+                    endParts[1], allowedDays);
 
             if (isInside) {
                 // Stopped during active window: pause reminders for the rest of today only
@@ -205,9 +214,11 @@ public class VocoNotificationPlugin extends Plugin {
         int[] endParts = VocoAlarmScheduler.parseHourMinute(endTime, 21, 0);
         java.util.Set<Integer> allowedDays = VocoAlarmScheduler.parseDaysSet(daysJson);
         java.util.Calendar cal = java.util.Calendar.getInstance();
-        boolean isInside = VocoAlarmScheduler.isInsideScheduleWindow(cal, startParts[0], startParts[1], endParts[0], endParts[1], allowedDays);
+        boolean isInside = VocoAlarmScheduler.isInsideScheduleWindow(cal, startParts[0], startParts[1], endParts[0],
+                endParts[1], allowedDays);
         String todayDateStr = VocoAlarmScheduler.getTodayDateString();
-        String pausedDate = VocoAlarmScheduler.getPrefs(ctx).getString(VocoAlarmScheduler.KEY_SCHEDULE_PAUSED_DATE, null);
+        String pausedDate = VocoAlarmScheduler.getPrefs(ctx).getString(VocoAlarmScheduler.KEY_SCHEDULE_PAUSED_DATE,
+                null);
 
         JSObject ret = new JSObject();
         ret.put("success", true);
@@ -236,7 +247,8 @@ public class VocoNotificationPlugin extends Plugin {
         int[] endParts = VocoAlarmScheduler.parseHourMinute(endTime, 21, 0);
         java.util.Set<Integer> allowedDays = VocoAlarmScheduler.parseDaysSet(daysJson);
         java.util.Calendar cal = java.util.Calendar.getInstance();
-        boolean isInside = VocoAlarmScheduler.isInsideScheduleWindow(cal, startParts[0], startParts[1], endParts[0], endParts[1], allowedDays);
+        boolean isInside = VocoAlarmScheduler.isInsideScheduleWindow(cal, startParts[0], startParts[1], endParts[0],
+                endParts[1], allowedDays);
         boolean isPausedToday = todayDateStr.equals(pausedDate);
         boolean remindersRunning = prefs.getBoolean(VocoAlarmScheduler.KEY_ENABLED, false);
 
@@ -248,7 +260,8 @@ public class VocoNotificationPlugin extends Plugin {
         ret.put("notifyOnStartEnd", notify);
         ret.put("morningNoteTitle", morningNoteTitle);
         ret.put("morningNoteText", morningNoteText);
-        ret.put("morningNotePersistent", prefs.getBoolean(VocoAlarmScheduler.KEY_SCHEDULE_MORNING_NOTE_PERSISTENT, true));
+        ret.put("morningNotePersistent",
+                prefs.getBoolean(VocoAlarmScheduler.KEY_SCHEDULE_MORNING_NOTE_PERSISTENT, true));
         ret.put("isInsideWindow", isInside);
         ret.put("isPausedToday", isPausedToday);
         ret.put("remindersRunning", remindersRunning);
@@ -259,9 +272,9 @@ public class VocoNotificationPlugin extends Plugin {
     public void cancelDailySchedule(PluginCall call) {
         Context ctx = getContext();
         VocoAlarmScheduler.getPrefs(ctx).edit()
-            .putBoolean(VocoAlarmScheduler.KEY_SCHEDULE_ENABLED, false)
-            .remove(VocoAlarmScheduler.KEY_SCHEDULE_PAUSED_DATE)
-            .apply();
+                .putBoolean(VocoAlarmScheduler.KEY_SCHEDULE_ENABLED, false)
+                .remove(VocoAlarmScheduler.KEY_SCHEDULE_PAUSED_DATE)
+                .apply();
         VocoAlarmScheduler.cancelDailySchedule(ctx);
 
         JSObject ret = new JSObject();
@@ -355,12 +368,14 @@ public class VocoNotificationPlugin extends Plugin {
         if (VocoAlarmScheduler.isStrictMode(ctx)) {
             int pendingCount = VocoAlarmScheduler.getStrictPendingCount(ctx);
             if (pendingCount >= VocoAlarmScheduler.STRICT_CAP) {
-                Log.d(TAG, "[VOCO_STRICT] sendTestNotification called but at STRICT_CAP (" + pendingCount + "/" + VocoAlarmScheduler.STRICT_CAP + ")");
+                Log.d(TAG, "[VOCO_STRICT] sendTestNotification called but at STRICT_CAP (" + pendingCount + "/"
+                        + VocoAlarmScheduler.STRICT_CAP + ")");
                 VocoAlarmScheduler.reconcileStrictNotifications(ctx);
             } else {
                 try {
                     org.json.JSONObject testItem = new org.json.JSONObject();
-                    testItem.put("wordId", wordId != null && !wordId.isEmpty() ? wordId : "test_" + System.currentTimeMillis());
+                    testItem.put("wordId",
+                            wordId != null && !wordId.isEmpty() ? wordId : "test_" + System.currentTimeMillis());
                     testItem.put("wordText", wordText);
                     testItem.put("meaning", meaning);
                     testItem.put("example", example);
@@ -369,7 +384,8 @@ public class VocoNotificationPlugin extends Plugin {
                     testItem.put("correctIndex", correctIndex);
                     testItem.put("isTest", false);
                     org.json.JSONArray optArr = new org.json.JSONArray();
-                    for (String op : optionsList) optArr.put(op);
+                    for (String op : optionsList)
+                        optArr.put(op);
                     testItem.put("options", optArr);
                     VocoAlarmScheduler.postStrictWord(ctx, testItem, true);
                 } catch (Exception e) {
@@ -377,8 +393,10 @@ public class VocoNotificationPlugin extends Plugin {
                 }
             }
         } else {
-            // Standard notification delivery: uses exactly the same queue and navigation logic
-            VocoAlarmScheduler.showNotification(ctx, wordId, wordText, meaning, example, hindiMeaning, hindiExample, optionsList, correctIndex, false);
+            // Standard notification delivery: uses exactly the same queue and navigation
+            // logic
+            VocoAlarmScheduler.showNotification(ctx, wordId, wordText, meaning, example, hindiMeaning, hindiExample,
+                    optionsList, correctIndex, false);
         }
 
         JSObject ret = new JSObject();
@@ -389,7 +407,8 @@ public class VocoNotificationPlugin extends Plugin {
     @PluginMethod
     public void getQuizStats(PluginCall call) {
         Context ctx = getContext();
-        SharedPreferences prefs = ctx.getSharedPreferences(VocoQuizDialogActivity.PREFS_QUIZ_STATS, Context.MODE_PRIVATE);
+        SharedPreferences prefs = ctx.getSharedPreferences(VocoQuizDialogActivity.PREFS_QUIZ_STATS,
+                Context.MODE_PRIVATE);
 
         int total = prefs.getInt(VocoQuizDialogActivity.KEY_TOTAL_ANSWERED, 0);
         int correct = prefs.getInt(VocoQuizDialogActivity.KEY_CORRECT_ANSWERED, 0);
@@ -421,6 +440,102 @@ public class VocoNotificationPlugin extends Plugin {
         ret.put("nextTrigger", nextTrigger);
         ret.put("generation", generation);
         ret.put("exactAlarmGranted", VocoAlarmScheduler.canScheduleExactAlarms(ctx));
+        call.resolve(ret);
+    }
+
+    @PluginMethod
+    public void solveStrictWord(PluginCall call) {
+        String wordId = call.getString("wordId", "");
+        Context ctx = getContext();
+        org.json.JSONObject solved = VocoAlarmScheduler.markStrictWordSolved(ctx, wordId);
+        JSObject ret = new JSObject();
+        ret.put("success", solved != null);
+        ret.put("wordId", wordId);
+        ret.put("visibleCount", VocoAlarmScheduler.getStrictVisibleCount(ctx));
+        ret.put("overflowCount", VocoAlarmScheduler.getStrictOverflowCount(ctx));
+        call.resolve(ret);
+    }
+
+    @PluginMethod
+    public void addTestStrictWords(PluginCall call) {
+        int count = call.getInt("count", 45);
+        String prefix = call.getString("prefix", "word_test_");
+        Context ctx = getContext();
+        NotificationManager nm = (NotificationManager) ctx.getSystemService(Context.NOTIFICATION_SERVICE);
+        for (int i = 1; i <= count; i++) {
+            String wordId = prefix + i;
+            String wordText = "StrictWord" + i;
+            try {
+                org.json.JSONObject testItem = new org.json.JSONObject();
+                testItem.put("wordId", wordId);
+                testItem.put("wordText", wordText);
+                testItem.put("meaning", "Meaning of word " + i);
+                testItem.put("example", "Example of word " + i);
+                testItem.put("hindiMeaning", "अर्थ " + i);
+                testItem.put("hindiExample", "उदाहरण " + i);
+                testItem.put("correctIndex", 0);
+                testItem.put("isTest", false);
+                org.json.JSONArray optArr = new org.json.JSONArray();
+                optArr.put("Meaning of word " + i);
+                optArr.put("Opt B");
+                optArr.put("Opt C");
+                optArr.put("Opt D");
+                testItem.put("options", optArr);
+
+                VocoAlarmScheduler.addStrictPendingWord(ctx, testItem);
+                if (testItem.optBoolean("visible", false)) {
+                    int notifId = testItem.optInt("notifId", -1);
+                    Notification n = VocoAlarmScheduler.buildStrictWordNotification(ctx, testItem, false /* quiet */);
+                    if (nm != null && n != null && notifId != -1) {
+                        nm.notify(notifId, n);
+                    }
+                }
+                try {
+                    Thread.sleep(220);
+                } catch (InterruptedException ignored) {
+                }
+            } catch (Exception ignored) {
+            }
+        }
+        int total = VocoAlarmScheduler.getStrictPendingCount(ctx);
+        VocoAlarmScheduler.updateStrictGroupSummary(ctx, total);
+        VocoAlarmScheduler.startStrictForegroundService(ctx);
+        VocoAlarmScheduler.scheduleStrictReconcileAlarm(ctx);
+
+        JSObject ret = new JSObject();
+        ret.put("success", true);
+        ret.put("count", count);
+        call.resolve(ret);
+    }
+
+    @PluginMethod
+    public void getStrictState(PluginCall call) {
+        Context ctx = getContext();
+        JSObject ret = new JSObject();
+        ret.put("isStrict", VocoAlarmScheduler.isStrictMode(ctx));
+        ret.put("visibleCount", VocoAlarmScheduler.getStrictVisibleCount(ctx));
+        ret.put("overflowCount", VocoAlarmScheduler.getStrictOverflowCount(ctx));
+        java.util.List<org.json.JSONObject> pending = VocoAlarmScheduler.getStrictPendingList(ctx);
+        ret.put("totalPending", pending.size());
+        com.getcapacitor.JSArray arr = new com.getcapacitor.JSArray();
+        for (org.json.JSONObject item : pending) {
+            JSObject o = new JSObject();
+            o.put("wordId", item.optString("wordId", ""));
+            o.put("wordText", item.optString("wordText", ""));
+            o.put("visible", item.optBoolean("visible", false));
+            o.put("notifId", item.optInt("notifId", -1));
+            arr.put(o);
+        }
+        ret.put("pending", arr);
+        call.resolve(ret);
+    }
+
+    @PluginMethod
+    public void reconcileStrict(PluginCall call) {
+        Context ctx = getContext();
+        VocoAlarmScheduler.reconcileStrictNotifications(ctx);
+        JSObject ret = new JSObject();
+        ret.put("success", true);
         call.resolve(ret);
     }
 
@@ -561,7 +676,10 @@ public class VocoNotificationPlugin extends Plugin {
 
         try {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                // Android 10+ (API 29+): write to Downloads via MediaStore / DownloadManager-friendly path
+                // Android 10+ (API 29+): write to Downloads via MediaStore /
+                // DownloadManager-friendly path
+                // Android 10+ (API 29+): write to Downloads via MediaStore /
+                // DownloadManager-friendly path
                 // Use the app's own external files dir which is publicly visible in Files app
                 File docsDir = ctx.getExternalFilesDir(Environment.DIRECTORY_DOCUMENTS);
                 if (docsDir == null) {
@@ -586,7 +704,10 @@ public class VocoNotificationPlugin extends Plugin {
                 values.put(android.provider.MediaStore.Downloads.IS_PENDING, 1);
                 android.net.Uri collection = null;
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                    collection = android.provider.MediaStore.Downloads.getContentUri(android.provider.MediaStore.VOLUME_EXTERNAL_PRIMARY);
+                    collection = android.provider.MediaStore.Downloads
+                            .getContentUri(android.provider.MediaStore.VOLUME_EXTERNAL_PRIMARY);
+                    collection = android.provider.MediaStore.Downloads
+                            .getContentUri(android.provider.MediaStore.VOLUME_EXTERNAL_PRIMARY);
                 }
                 if (collection != null) {
                     try {
@@ -617,7 +738,10 @@ public class VocoNotificationPlugin extends Plugin {
                 JSObject ret = new JSObject();
                 ret.put("success", true);
                 ret.put("filePath", filePath);
-                ret.put("message", "Backup saved to device storage: " + fileName + ". Open Files app → Voco → Documents to find it.");
+                ret.put("message", "Backup saved to device storage: " + fileName
+                        + ". Open Files app → Voco → Documents to find it.");
+                ret.put("message", "Backup saved to device storage: " + fileName
+                        + ". Open Files app → Voco → Documents to find it.");
                 call.resolve(ret);
 
             } else {

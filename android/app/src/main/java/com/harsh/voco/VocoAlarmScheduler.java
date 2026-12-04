@@ -55,6 +55,7 @@ public class VocoAlarmScheduler {
     public static final String KEY_STRICT_PENDING_LIST = "strict_pending_list";
     public static final String KEY_STRICT_RECENTLY_SOLVED = "strict_recently_solved";
     public static final String KEY_STRICT_WORD_ID_MAP = "strict_word_id_map";
+    public static final String KEY_OPEN_QUIZ_WORD_ID = "open_quiz_word_id";
     public static final String KEY_LAST_STRICT_REPOST_TIME_PREFIX = "last_strict_repost_time_";
     public static final String KEY_STRICT_REPOST_COUNT_PREFIX = "strict_repost_count_";
 
@@ -69,8 +70,9 @@ public class VocoAlarmScheduler {
     public static final int NOTIFICATION_STRICT_BASE_ID = 70000;
     public static final int NOTIFICATION_STRICT_MAX_ID = 79999;
 
-    public static final int DEFAULT_STRICT_CAP = 10;
-    public static final int STRICT_CAP = 10;
+    public static final int MAX_VISIBLE = 40;
+    public static final int DEFAULT_STRICT_CAP = MAX_VISIBLE;
+    public static final int STRICT_CAP = MAX_VISIBLE;
 
     public static final String ACTION_STRICT_NOTIFICATION_DISMISSED = "com.harsh.voco.STRICT_NOTIFICATION_DISMISSED";
     public static final String ACTION_STRICT_SUMMARY_DISMISSED = "com.harsh.voco.STRICT_SUMMARY_DISMISSED";
@@ -170,16 +172,7 @@ public class VocoAlarmScheduler {
 
         if (!enabled) {
             // Turning strict mode OFF:
-            // 1. Stop foreground service
-            stopStrictForegroundService(context);
-            // 2. Cancel summary notification
-            nm.cancel(NOTIFICATION_STRICT_SUMMARY_ID);
-            nm.cancel(NOTIFICATION_STRICT_ID);
-            // 3. Cancel reconcile alarm
-            cancelStrictReconcileAlarm(context);
-            // 4. Convert all pending strict words into normal dismissible notifications
-            convertStrictPendingToNormal(context);
-            // 5. Clear strict pending list
+            // Clear visible and overflow words and the summary, and stop the service.
             clearStrictPendingList(context);
         } else {
             // Turning strict mode ON:
@@ -198,7 +191,8 @@ public class VocoAlarmScheduler {
             if (nm != null) {
                 for (JSONObject item : pending) {
                     int nid = item.optInt("notifId", -1);
-                    if (nid != -1) nm.cancel(nid);
+                    if (nid != -1)
+                        nm.cancel(nid);
                 }
                 nm.cancel(NOTIFICATION_STRICT_SUMMARY_ID);
                 nm.cancel(NOTIFICATION_STRICT_ID);
@@ -219,7 +213,8 @@ public class VocoAlarmScheduler {
                     for (int o = 0; o < opts.length(); o++) {
                         try {
                             options.add(opts.getString(o));
-                        } catch (Exception ignored) {}
+                        } catch (Exception ignored) {
+                        }
                     }
                 }
                 showNotification(context, wordId, wordText, meaning, example, hindiMeaning, hindiExample, options,
@@ -269,7 +264,8 @@ public class VocoAlarmScheduler {
     // ─── Strict Mode Data Model & Operations (Thread-safe) ───
 
     public static int getOrAssignStrictNotifId(Context context, String wordId) {
-        if (wordId == null || wordId.isEmpty()) return NOTIFICATION_STRICT_BASE_ID;
+        if (wordId == null || wordId.isEmpty())
+            return NOTIFICATION_STRICT_BASE_ID;
         synchronized (STRICT_LOCK) {
             SharedPreferences prefs = getPrefs(context);
             try {
@@ -305,8 +301,18 @@ public class VocoAlarmScheduler {
             try {
                 String raw = getPrefs(context).getString(KEY_STRICT_PENDING_LIST, "[]");
                 JSONArray arr = new JSONArray(raw);
+                int visibleCount = 0;
                 for (int i = 0; i < arr.length(); i++) {
-                    list.add(arr.getJSONObject(i));
+                    JSONObject obj = arr.getJSONObject(i);
+                    // Legacy migration: ensure visible flag is present
+                    if (!obj.has("visible")) {
+                        boolean isVis = (visibleCount < MAX_VISIBLE);
+                        obj.put("visible", isVis);
+                    }
+                    if (obj.optBoolean("visible", false)) {
+                        visibleCount++;
+                    }
+                    list.add(obj);
                 }
             } catch (Exception e) {
                 Log.e(TAG, "Error parsing strict pending list", e);
@@ -323,7 +329,7 @@ public class VocoAlarmScheduler {
                     arr.put(item);
                 }
             }
-            getPrefs(context).edit().putString(KEY_STRICT_PENDING_LIST, arr.toString()).apply();
+            getPrefs(context).edit().putString(KEY_STRICT_PENDING_LIST, arr.toString()).commit();
         }
     }
 
@@ -331,8 +337,29 @@ public class VocoAlarmScheduler {
         return getStrictPendingList(context).size();
     }
 
+    public static int getStrictVisibleCount(Context context) {
+        int count = 0;
+        for (JSONObject item : getStrictPendingList(context)) {
+            if (item.optBoolean("visible", false)) {
+                count++;
+            }
+        }
+        return count;
+    }
+
+    public static int getStrictOverflowCount(Context context) {
+        int count = 0;
+        for (JSONObject item : getStrictPendingList(context)) {
+            if (!item.optBoolean("visible", false)) {
+                count++;
+            }
+        }
+        return count;
+    }
+
     public static boolean isStrictWordPending(Context context, String wordId) {
-        if (wordId == null || wordId.isEmpty()) return false;
+        if (wordId == null || wordId.isEmpty())
+            return false;
         synchronized (STRICT_LOCK) {
             for (JSONObject item : getStrictPendingList(context)) {
                 if (wordId.equals(item.optString("wordId", ""))) {
@@ -344,40 +371,93 @@ public class VocoAlarmScheduler {
     }
 
     public static boolean addStrictPendingWord(Context context, JSONObject wordObj) {
-        if (wordObj == null) return false;
+        if (wordObj == null)
+            return false;
         String wordId = wordObj.optString("wordId", wordObj.optString("id", ""));
-        if (wordId.isEmpty()) return false;
+        if (wordId.isEmpty())
+            return false;
 
         synchronized (STRICT_LOCK) {
             List<JSONObject> list = getStrictPendingList(context);
-            if (list.size() >= STRICT_CAP) {
-                Log.w(TAG, "[VOCO_STRICT] Strict pending cap reached (" + STRICT_CAP + "). Cannot add: " + wordId);
-                return false;
-            }
             for (JSONObject item : list) {
                 if (wordId.equals(item.optString("wordId", ""))) {
                     return false;
                 }
             }
+
+            int visibleCount = 0;
+            for (JSONObject item : list) {
+                if (item.optBoolean("visible", false)) {
+                    visibleCount++;
+                }
+            }
+            boolean isVisible = (visibleCount < MAX_VISIBLE);
             int notifId = getOrAssignStrictNotifId(context, wordId);
             try {
                 wordObj.put("notifId", notifId);
                 wordObj.put("wordId", wordId);
+                wordObj.put("visible", isVisible);
                 if (!wordObj.has("timestamp")) {
                     wordObj.put("timestamp", System.currentTimeMillis());
                 }
-            } catch (Exception ignored) {}
+            } catch (Exception ignored) {
+            }
 
             list.add(wordObj);
             saveStrictPendingList(context, list);
             Log.d(TAG, "[VOCO_STRICT] Added strict pending word: " + wordObj.optString("wordText", wordId) +
-                    " (notifId=" + notifId + ", total=" + list.size() + ")");
+                    " (notifId=" + notifId + ", visible=" + isVisible + ", total=" + list.size() +
+                    ", visibleCount=" + (visibleCount + (isVisible ? 1 : 0)) + ")");
             return true;
         }
     }
 
+    public static void addStrictPendingWords(Context context, List<JSONObject> words) {
+        if (words == null || words.isEmpty())
+            return;
+        synchronized (STRICT_LOCK) {
+            List<JSONObject> list = getStrictPendingList(context);
+            Set<String> existingWordIds = new HashSet<>();
+            for (JSONObject item : list) {
+                existingWordIds.add(item.optString("wordId", ""));
+            }
+            int visibleCount = 0;
+            for (JSONObject item : list) {
+                if (item.optBoolean("visible", false)) {
+                    visibleCount++;
+                }
+            }
+
+            for (JSONObject wordObj : words) {
+                String wordId = wordObj.optString("wordId", wordObj.optString("id", ""));
+                if (wordId.isEmpty() || existingWordIds.contains(wordId))
+                    continue;
+                existingWordIds.add(wordId);
+
+                boolean isVisible = (visibleCount < MAX_VISIBLE);
+                if (isVisible)
+                    visibleCount++;
+                int notifId = getOrAssignStrictNotifId(context, wordId);
+                try {
+                    wordObj.put("notifId", notifId);
+                    wordObj.put("wordId", wordId);
+                    wordObj.put("visible", isVisible);
+                    if (!wordObj.has("timestamp")) {
+                        wordObj.put("timestamp", System.currentTimeMillis());
+                    }
+                } catch (Exception ignored) {
+                }
+                list.add(wordObj);
+            }
+            saveStrictPendingList(context, list);
+            Log.d(TAG, "[VOCO_STRICT] Batch added " + words.size() + " words. Total=" + list.size() + ", Visible="
+                    + visibleCount);
+        }
+    }
+
     public static JSONObject markStrictWordSolved(Context context, String wordId) {
-        if (wordId == null || wordId.isEmpty()) return null;
+        if (wordId == null || wordId.isEmpty())
+            return null;
         synchronized (STRICT_LOCK) {
             List<JSONObject> list = getStrictPendingList(context);
             JSONObject solvedItem = null;
@@ -390,7 +470,6 @@ public class VocoAlarmScheduler {
                 }
             }
             if (solvedItem != null) {
-                saveStrictPendingList(context, remaining);
                 recordRecentlySolvedWord(context, wordId);
 
                 int notifId = solvedItem.optInt("notifId", -1);
@@ -399,6 +478,44 @@ public class VocoAlarmScheduler {
                     nm.cancel(notifId);
                 }
                 Log.d(TAG, "[VOCO_STRICT] Solved strict word " + wordId + ". Remaining pending: " + remaining.size());
+
+                // Count currently visible items among remaining
+                int visibleCount = 0;
+                for (JSONObject item : remaining) {
+                    if (item.optBoolean("visible", false)) {
+                        visibleCount++;
+                    }
+                }
+
+                // Promote oldest overflow words until visibleCount reaches MAX_VISIBLE
+                while (visibleCount < MAX_VISIBLE) {
+                    JSONObject toPromote = null;
+                    for (JSONObject item : remaining) {
+                        if (!item.optBoolean("visible", false)) {
+                            toPromote = item;
+                            break; // Oldest first (FIFO)
+                        }
+                    }
+                    if (toPromote == null)
+                        break;
+                    try {
+                        toPromote.put("visible", true);
+                        visibleCount++;
+                        int promoteNotifId = toPromote.optInt("notifId",
+                                getOrAssignStrictNotifId(context, toPromote.optString("wordId", "")));
+                        toPromote.put("notifId", promoteNotifId);
+                        Notification n = buildStrictWordNotification(context, toPromote, false /* quiet */);
+                        if (nm != null && n != null) {
+                            nm.notify(promoteNotifId, n);
+                            Log.d(TAG, "[VOCO_STRICT] Promoted overflow word to visible: "
+                                    + toPromote.optString("wordText") + " (notifId=" + promoteNotifId + ")");
+                        }
+                    } catch (Exception e) {
+                        Log.e(TAG, "Error promoting overflow item", e);
+                    }
+                }
+
+                saveStrictPendingList(context, remaining);
 
                 if (remaining.isEmpty()) {
                     if (nm != null) {
@@ -438,12 +555,28 @@ public class VocoAlarmScheduler {
             if (nm != null) {
                 for (JSONObject item : list) {
                     int nid = item.optInt("notifId", -1);
-                    if (nid != -1) nm.cancel(nid);
+                    if (nid != -1)
+                        nm.cancel(nid);
                 }
                 nm.cancel(NOTIFICATION_STRICT_SUMMARY_ID);
                 nm.cancel(NOTIFICATION_STRICT_ID);
+
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                    try {
+                        StatusBarNotification[] active = nm.getActiveNotifications();
+                        if (active != null) {
+                            for (StatusBarNotification sbn : active) {
+                                int id = sbn.getId();
+                                if (id >= NOTIFICATION_STRICT_BASE_ID && id <= NOTIFICATION_STRICT_MAX_ID) {
+                                    nm.cancel(id);
+                                }
+                            }
+                        }
+                    } catch (Exception ignored) {
+                    }
+                }
             }
-            getPrefs(context).edit().remove(KEY_STRICT_PENDING_LIST).apply();
+            getPrefs(context).edit().remove(KEY_STRICT_PENDING_LIST).commit();
             stopStrictForegroundService(context);
             cancelStrictReconcileAlarm(context);
             Log.d(TAG, "[VOCO_STRICT] Cleared all strict pending words and stopped service.");
@@ -451,7 +584,8 @@ public class VocoAlarmScheduler {
     }
 
     public static void recordRecentlySolvedWord(Context context, String wordId) {
-        if (wordId == null || wordId.isEmpty()) return;
+        if (wordId == null || wordId.isEmpty())
+            return;
         synchronized (STRICT_LOCK) {
             SharedPreferences prefs = getPrefs(context);
             try {
@@ -466,7 +600,8 @@ public class VocoAlarmScheduler {
                     }
                 }
                 prefs.edit().putString(KEY_STRICT_RECENTLY_SOLVED, updated.toString()).apply();
-            } catch (Exception ignored) {}
+            } catch (Exception ignored) {
+            }
         }
     }
 
@@ -479,7 +614,8 @@ public class VocoAlarmScheduler {
                 for (int i = 0; i < arr.length(); i++) {
                     set.add(arr.getString(i));
                 }
-            } catch (Exception ignored) {}
+            } catch (Exception ignored) {
+            }
             return set;
         }
     }
@@ -489,20 +625,20 @@ public class VocoAlarmScheduler {
     public static void createStrictNotificationChannels(Context context) {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             NotificationManager nm = (NotificationManager) context.getSystemService(Context.NOTIFICATION_SERVICE);
-            if (nm == null) return;
+            if (nm == null)
+                return;
 
             NotificationChannel strictChannel = nm.getNotificationChannel(CHANNEL_STRICT_ID);
             if (strictChannel == null) {
                 strictChannel = new NotificationChannel(
                         CHANNEL_STRICT_ID,
                         CHANNEL_STRICT_NAME,
-                        NotificationManager.IMPORTANCE_HIGH
-                );
+                        NotificationManager.IMPORTANCE_HIGH);
                 strictChannel.setDescription("Strict flashcard practice prompts");
                 strictChannel.enableLights(true);
                 strictChannel.setLightColor(Color.parseColor("#4F46E5"));
                 strictChannel.enableVibration(true);
-                strictChannel.setVibrationPattern(new long[]{0, 300, 150, 300});
+                strictChannel.setVibrationPattern(new long[] { 0, 300, 150, 300 });
                 strictChannel.setLockscreenVisibility(NotificationCompat.VISIBILITY_PUBLIC);
 
                 Uri soundUri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION);
@@ -519,8 +655,7 @@ public class VocoAlarmScheduler {
                 summaryChannel = new NotificationChannel(
                         CHANNEL_STRICT_SUMMARY_ID,
                         CHANNEL_STRICT_SUMMARY_NAME,
-                        NotificationManager.IMPORTANCE_LOW
-                );
+                        NotificationManager.IMPORTANCE_LOW);
                 summaryChannel.setDescription("Summary of active vocabulary practice cards");
                 summaryChannel.enableLights(false);
                 summaryChannel.enableVibration(false);
@@ -531,7 +666,8 @@ public class VocoAlarmScheduler {
     }
 
     public static Notification buildStrictWordNotification(Context context, JSONObject wordObj, boolean alert) {
-        if (wordObj == null) return null;
+        if (wordObj == null)
+            return null;
         createStrictNotificationChannels(context);
 
         String wordId = wordObj.optString("wordId", wordObj.optString("id", ""));
@@ -550,12 +686,14 @@ public class VocoAlarmScheduler {
             for (int o = 0; o < opts.length(); o++) {
                 try {
                     options.add(opts.getString(o));
-                } catch (Exception ignored) {}
+                } catch (Exception ignored) {
+                }
             }
         }
 
         Intent quizIntent = new Intent(context, VocoQuizDialogActivity.class);
-        quizIntent.setFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP | Intent.FLAG_ACTIVITY_SINGLE_TOP);
+        quizIntent.setFlags(
+                Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP | Intent.FLAG_ACTIVITY_SINGLE_TOP);
         if (!wordId.isEmpty()) {
             quizIntent.putExtra(VocoQuizDialogActivity.EXTRA_WORD_ID, wordId);
         }
@@ -610,7 +748,8 @@ public class VocoAlarmScheduler {
         createStrictNotificationChannels(context);
 
         Intent quizIntent = new Intent(context, VocoQuizDialogActivity.class);
-        quizIntent.setFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP | Intent.FLAG_ACTIVITY_SINGLE_TOP);
+        quizIntent.setFlags(
+                Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP | Intent.FLAG_ACTIVITY_SINGLE_TOP);
         List<JSONObject> pending = getStrictPendingList(context);
         if (!pending.isEmpty()) {
             JSONObject head = pending.get(0);
@@ -619,7 +758,8 @@ public class VocoAlarmScheduler {
             quizIntent.putExtra(VocoQuizDialogActivity.EXTRA_WORD, head.optString("wordText", "Vocabulary"));
             quizIntent.putExtra(VocoQuizDialogActivity.EXTRA_MEANING, head.optString("meaning", ""));
             quizIntent.putExtra(VocoQuizDialogActivity.EXTRA_EXAMPLE, head.optString("example", ""));
-            quizIntent.putExtra(VocoQuizDialogActivity.EXTRA_NOTIFICATION_ID, head.optInt("notifId", NOTIFICATION_STRICT_BASE_ID));
+            quizIntent.putExtra(VocoQuizDialogActivity.EXTRA_NOTIFICATION_ID,
+                    head.optInt("notifId", NOTIFICATION_STRICT_BASE_ID));
         }
 
         int flags = PendingIntent.FLAG_UPDATE_CURRENT;
@@ -630,16 +770,52 @@ public class VocoAlarmScheduler {
 
         Intent deleteIntent = new Intent(context, VocoAlarmReceiver.class);
         deleteIntent.setAction(ACTION_STRICT_SUMMARY_DISMISSED);
-        PendingIntent deletePi = PendingIntent.getBroadcast(context, NOTIFICATION_STRICT_SUMMARY_ID, deleteIntent, flags);
+        PendingIntent deletePi = PendingIntent.getBroadcast(context, NOTIFICATION_STRICT_SUMMARY_ID, deleteIntent,
+                flags);
+
+        int totalCount = pending.size();
+        int visibleCount = 0;
+        for (JSONObject item : pending) {
+            if (item.optBoolean("visible", false)) {
+                visibleCount++;
+            }
+        }
+        int overflowCount = Math.max(0, totalCount - visibleCount);
 
         String title = "Voco — Practice Reminders (Strict)";
-        String content = pendingCount + (pendingCount == 1 ? " word waiting for practice" : " words waiting for practice");
+        String content;
+        String summaryText;
+
+        if (overflowCount > 0) {
+            content = visibleCount + (visibleCount == 1 ? " unsolved word" : " unsolved words") + " • +" + overflowCount
+                    + " more waiting";
+            summaryText = totalCount + " pending (+" + overflowCount + " waiting)";
+        } else {
+            content = totalCount + (totalCount == 1 ? " unsolved word" : " unsolved words");
+            summaryText = totalCount + " pending";
+        }
+
+        NotificationCompat.InboxStyle inboxStyle = new NotificationCompat.InboxStyle();
+        inboxStyle.setBigContentTitle(title);
+        inboxStyle.setSummaryText(summaryText);
+
+        int shownLines = 0;
+        for (JSONObject item : pending) {
+            if (item.optBoolean("visible", false) && shownLines < 5) {
+                String w = item.optString("wordText", item.optString("wordId", ""));
+                inboxStyle.addLine("• " + w);
+                shownLines++;
+            }
+        }
+        if (overflowCount > 0) {
+            inboxStyle.addLine("+ " + overflowCount + " more waiting in line");
+        }
 
         return new NotificationCompat.Builder(context, CHANNEL_STRICT_SUMMARY_ID)
                 .setSmallIcon(R.drawable.ic_stat_voco)
                 .setContentTitle(title)
                 .setContentText(content)
-                .setStyle(new NotificationCompat.InboxStyle().setSummaryText(pendingCount + " pending"))
+                .setStyle(inboxStyle)
                 .setPriority(NotificationCompat.PRIORITY_LOW)
                 .setGroup(GROUP_KEY_STRICT)
                 .setGroupSummary(true)
@@ -653,7 +829,8 @@ public class VocoAlarmScheduler {
 
     public static void updateStrictGroupSummary(Context context, int pendingCount) {
         NotificationManager nm = (NotificationManager) context.getSystemService(Context.NOTIFICATION_SERVICE);
-        if (nm == null) return;
+        if (nm == null)
+            return;
         if (pendingCount <= 0) {
             nm.cancel(NOTIFICATION_STRICT_SUMMARY_ID);
             return;
@@ -665,16 +842,24 @@ public class VocoAlarmScheduler {
     }
 
     public static void postStrictWord(Context context, JSONObject wordObj, boolean alert) {
-        if (wordObj == null) return;
+        if (wordObj == null)
+            return;
         addStrictPendingWord(context, wordObj);
 
-        Notification notif = buildStrictWordNotification(context, wordObj, alert);
+        boolean isVisible = wordObj.optBoolean("visible", false);
         int notifId = wordObj.optInt("notifId", NOTIFICATION_STRICT_BASE_ID);
         NotificationManager nm = (NotificationManager) context.getSystemService(Context.NOTIFICATION_SERVICE);
-        if (nm != null && notif != null) {
-            nm.notify(notifId, notif);
-            Log.d(TAG, "[VOCO_STRICT] Posted strict notification: " + wordObj.optString("wordText") +
-                    " (notifId=" + notifId + ", alert=" + alert + ")");
+
+        if (isVisible) {
+            Notification notif = buildStrictWordNotification(context, wordObj, alert);
+            if (nm != null && notif != null) {
+                nm.notify(notifId, notif);
+                Log.d(TAG, "[VOCO_STRICT] Posted visible strict notification: " + wordObj.optString("wordText") +
+                        " (notifId=" + notifId + ", alert=" + alert + ")");
+            }
+        } else {
+            Log.d(TAG, "[VOCO_STRICT] Strict word stored in OVERFLOW (not posted): " + wordObj.optString("wordText") +
+                    " (wordId=" + wordObj.optString("wordId") + ")");
         }
 
         int count = getStrictPendingCount(context);
@@ -687,14 +872,15 @@ public class VocoAlarmScheduler {
     // ─── Reconciliation & Dismissal Protection ───
 
     public static void reconcileStrictNotifications(Context context) {
-        if (!isStrictMode(context) || !isRemindersEnabled(context)) {
+        if (!isStrictMode(context)) {
             return;
         }
 
         synchronized (STRICT_LOCK) {
             List<JSONObject> pending = getStrictPendingList(context);
             NotificationManager nm = (NotificationManager) context.getSystemService(Context.NOTIFICATION_SERVICE);
-            if (nm == null) return;
+            if (nm == null)
+                return;
 
             if (pending.isEmpty()) {
                 nm.cancel(NOTIFICATION_STRICT_SUMMARY_ID);
@@ -713,19 +899,24 @@ public class VocoAlarmScheduler {
                             activeNotifIds.add(sbn.getId());
                         }
                     }
-                } catch (Exception ignored) {}
+                } catch (Exception ignored) {
+                }
             }
 
-            // 1. Re-post missing pending notifications (quietly)
+            // 1. Re-post missing VISIBLE notifications (quietly)
+            // MUST ONLY re-post items where visible == true! Never overflow items!
             boolean missingAny = false;
             for (JSONObject item : pending) {
+                if (!item.optBoolean("visible", false)) {
+                    continue; // OVERFLOW item: never posted or treated as missing
+                }
                 int notifId = item.optInt("notifId", -1);
                 if (notifId == -1 || !activeNotifIds.contains(notifId)) {
                     missingAny = true;
                     Notification n = buildStrictWordNotification(context, item, false /* quiet */);
                     if (n != null && notifId != -1) {
                         nm.notify(notifId, n);
-                        Log.d(TAG, "[VOCO_STRICT] Reconciled missing notification for word: "
+                        Log.d(TAG, "[VOCO_STRICT] Reconciled missing visible notification: "
                                 + item.optString("wordText") + " (id=" + notifId + ")");
                     }
                 }
@@ -736,15 +927,18 @@ public class VocoAlarmScheduler {
                 updateStrictGroupSummary(context, pending.size());
             }
 
-            // 3. Drop active notifications of solved words (range 70000-79999)
-            Set<Integer> pendingNotifIds = new HashSet<>();
+            // 3. Drop active notifications of solved words OR overflow items (range
+            // 70000-79999)
+            Set<Integer> visibleNotifIds = new HashSet<>();
             for (JSONObject item : pending) {
-                pendingNotifIds.add(item.optInt("notifId", -1));
+                if (item.optBoolean("visible", false)) {
+                    visibleNotifIds.add(item.optInt("notifId", -1));
+                }
             }
             for (int activeId : activeNotifIds) {
                 if (activeId >= NOTIFICATION_STRICT_BASE_ID && activeId <= NOTIFICATION_STRICT_MAX_ID) {
-                    if (!pendingNotifIds.contains(activeId)) {
-                        Log.d(TAG, "[VOCO_STRICT] Cancelling orphan strict notification: " + activeId);
+                    if (!visibleNotifIds.contains(activeId)) {
+                        Log.d(TAG, "[VOCO_STRICT] Cancelling orphan or overflow strict notification: " + activeId);
                         nm.cancel(activeId);
                     }
                 }
@@ -759,7 +953,7 @@ public class VocoAlarmScheduler {
     }
 
     public static void handleStrictNotificationDismissed(Context context, Intent intent) {
-        if (!isStrictMode(context) || !isRemindersEnabled(context)) {
+        if (!isStrictMode(context)) {
             Log.d(TAG, "[VOCO_STRICT] Strict notification dismissed while inactive. Not reposting.");
             return;
         }
@@ -795,7 +989,8 @@ public class VocoAlarmScheduler {
                 .apply();
 
         long delayMs = (count > 5) ? 2000L : 1000L;
-        Log.d(TAG, "[VOCO_STRICT] Word " + wordId + " dismissed. Scheduling quiet re-post in " + delayMs + "ms (count=" + count + ")");
+        Log.d(TAG, "[VOCO_STRICT] Word " + wordId + " dismissed. Scheduling quiet re-post in " + delayMs + "ms (count="
+                + count + ")");
         scheduleStrictWordRepostAlarm(context, wordId, delayMs);
 
         // Also run a reconciliation to handle any mass "Clear all"
@@ -803,16 +998,24 @@ public class VocoAlarmScheduler {
     }
 
     public static void repostStrictWordIfPending(Context context, String wordId) {
-        if (!isStrictMode(context) || !isRemindersEnabled(context)) return;
+        if (!isStrictMode(context))
+            return;
         synchronized (STRICT_LOCK) {
             for (JSONObject item : getStrictPendingList(context)) {
                 if (wordId.equals(item.optString("wordId", ""))) {
+                    if (!item.optBoolean("visible", false)) {
+                        Log.d(TAG, "[VOCO_STRICT] Dismissed word " + wordId
+                                + " is an overflow item. Not reposting as notification.");
+                        return;
+                    }
                     Notification n = buildStrictWordNotification(context, item, false /* quiet */);
                     int notifId = item.optInt("notifId", NOTIFICATION_STRICT_BASE_ID);
-                    NotificationManager nm = (NotificationManager) context.getSystemService(Context.NOTIFICATION_SERVICE);
+                    NotificationManager nm = (NotificationManager) context
+                            .getSystemService(Context.NOTIFICATION_SERVICE);
                     if (nm != null && n != null) {
                         nm.notify(notifId, n);
-                        Log.d(TAG, "[VOCO_STRICT] Re-posted strict word: " + item.optString("wordText") + " (id=" + notifId + ")");
+                        Log.d(TAG, "[VOCO_STRICT] Re-posted strict word: " + item.optString("wordText") + " (id="
+                                + notifId + ")");
                     }
                     updateStrictGroupSummary(context, getStrictPendingCount(context));
                     return;
@@ -823,7 +1026,8 @@ public class VocoAlarmScheduler {
 
     public static void scheduleStrictWordRepostAlarm(Context context, String wordId, long delayMs) {
         AlarmManager am = (AlarmManager) context.getSystemService(Context.ALARM_SERVICE);
-        if (am == null) return;
+        if (am == null)
+            return;
 
         Intent intent = new Intent(context, VocoAlarmReceiver.class);
         intent.setAction(ACTION_STRICT_REPOST);
@@ -850,11 +1054,14 @@ public class VocoAlarmScheduler {
     }
 
     public static void scheduleStrictReconcileAlarm(Context context) {
-        if (!isStrictMode(context) || !isRemindersEnabled(context)) return;
-        if (getStrictPendingCount(context) == 0) return;
+        if (!isStrictMode(context) || !isRemindersEnabled(context))
+            return;
+        if (getStrictPendingCount(context) == 0)
+            return;
 
         AlarmManager am = (AlarmManager) context.getSystemService(Context.ALARM_SERVICE);
-        if (am == null) return;
+        if (am == null)
+            return;
 
         Intent intent = new Intent(context, VocoAlarmReceiver.class);
         intent.setAction(ACTION_STRICT_RECONCILE);
@@ -876,7 +1083,8 @@ public class VocoAlarmScheduler {
 
     public static void cancelStrictReconcileAlarm(Context context) {
         AlarmManager am = (AlarmManager) context.getSystemService(Context.ALARM_SERVICE);
-        if (am == null) return;
+        if (am == null)
+            return;
 
         Intent intent = new Intent(context, VocoAlarmReceiver.class);
         intent.setAction(ACTION_STRICT_RECONCILE);
@@ -910,7 +1118,8 @@ public class VocoAlarmScheduler {
         try {
             Intent intent = new Intent(context, VocoStrictReminderService.class);
             context.stopService(intent);
-        } catch (Exception ignored) {}
+        } catch (Exception ignored) {
+        }
     }
 
     // ─── Backward Compatibility Wrappers ───
@@ -940,7 +1149,8 @@ public class VocoAlarmScheduler {
 
     public static JSONObject initializeStrictWordIfPossible(Context context) {
         List<JSONObject> list = getStrictPendingList(context);
-        if (!list.isEmpty()) return list.get(0);
+        if (!list.isEmpty())
+            return list.get(0);
         return null;
     }
 
@@ -957,80 +1167,171 @@ public class VocoAlarmScheduler {
     }
 
     public static void postStrictNotificationDirect(Context context, Notification notification) {
-        if (notification == null) return;
+        if (notification == null)
+            return;
         NotificationManager nm = (NotificationManager) context.getSystemService(Context.NOTIFICATION_SERVICE);
         if (nm != null) {
             nm.notify(NOTIFICATION_STRICT_SUMMARY_ID, notification);
         }
     }
 
+    public static void setOpenQuizWordId(Context context, String wordId) {
+        if (context == null)
+            return;
+        String clean = (wordId != null) ? wordId.trim() : "";
+        getPrefs(context).edit().putString(KEY_OPEN_QUIZ_WORD_ID, clean).commit();
+    }
+
+    public static String getOpenQuizWordId(Context context) {
+        if (context == null)
+            return "";
+        String val = getPrefs(context).getString(KEY_OPEN_QUIZ_WORD_ID, "");
+        return val != null ? val.trim() : "";
+    }
+
+    public static void clearOpenQuizWordIdIfMatches(Context context, String wordId) {
+        if (context == null)
+            return;
+        String current = getOpenQuizWordId(context);
+        if (wordId == null || wordId.isEmpty() || wordId.equals(current)) {
+            getPrefs(context).edit().remove(KEY_OPEN_QUIZ_WORD_ID).commit();
+        }
+    }
+
     public static void updateWordsAndPruneQueue(Context context, String wordsJson) {
         SharedPreferences prefs = getPrefs(context);
-        prefs.edit().putString(KEY_WORDS, wordsJson).apply();
-
         Set<String> validIds = new HashSet<>();
-        try {
-            JSONArray arr = new JSONArray(wordsJson);
-            for (int i = 0; i < arr.length(); i++) {
-                JSONObject obj = arr.getJSONObject(i);
-                String id = obj.optString("id", "");
-                if (!id.isEmpty()) validIds.add(id);
-            }
-        } catch (Exception ignored) {}
+        JSONArray dedupWords = new JSONArray();
 
-        // 1. Prune normal pending queue
+        try {
+            JSONArray arr = new JSONArray(wordsJson != null ? wordsJson : "[]");
+            for (int i = 0; i < arr.length(); i++) {
+                JSONObject obj = arr.optJSONObject(i);
+                if (obj == null)
+                    continue;
+                String id = obj.optString("id", "").trim();
+                if (!id.isEmpty() && !validIds.contains(id)) {
+                    validIds.add(id);
+                    dedupWords.put(obj);
+                }
+            }
+        } catch (Exception ignored) {
+        }
+
+        SharedPreferences.Editor poolEditor = prefs.edit();
+        poolEditor.putString(KEY_WORDS, dedupWords.toString());
+        String lastId = prefs.getString(KEY_LAST_WORD_ID, "");
+        if (!lastId.isEmpty() && !validIds.contains(lastId)) {
+            poolEditor.remove(KEY_LAST_WORD_ID);
+        }
+        poolEditor.apply();
+
+        NotificationManager nm = (NotificationManager) context.getSystemService(Context.NOTIFICATION_SERVICE);
+
+        // 1. Rebuild/prune normal pending queue: keep only unique items currently in
+        // pool
         try {
             String raw = prefs.getString(KEY_PENDING_QUEUE, "[]");
             JSONArray queue = new JSONArray(raw);
             JSONArray pruned = new JSONArray();
-            boolean removedAny = false;
+            Set<String> seenNormalWordIds = new HashSet<>();
+            boolean changedNormal = false;
 
             for (int i = 0; i < queue.length(); i++) {
-                JSONObject item = queue.getJSONObject(i);
-                String wId = item.optString("wordId", "");
-                if (validIds.contains(wId) || wId.isEmpty()) {
+                JSONObject item = queue.optJSONObject(i);
+                if (item == null) {
+                    changedNormal = true;
+                    continue;
+                }
+                String wId = item.optString("wordId", "").trim();
+                if (!wId.isEmpty() && validIds.contains(wId) && !seenNormalWordIds.contains(wId)) {
+                    seenNormalWordIds.add(wId);
                     pruned.put(item);
                 } else {
-                    removedAny = true;
+                    changedNormal = true;
                     int nid = item.optInt("notifId", -1);
-                    if (nid != -1 && nid != NOTIFICATION_STRICT_ID) {
-                        NotificationManager nm = (NotificationManager) context.getSystemService(Context.NOTIFICATION_SERVICE);
-                        if (nm != null) nm.cancel(nid);
+                    if (nm != null && nid != -1 && nid != NOTIFICATION_STRICT_ID) {
+                        nm.cancel(nid);
                     }
                 }
             }
 
-            if (removedAny) {
+            if (changedNormal) {
                 prefs.edit().putString(KEY_PENDING_QUEUE, pruned.toString()).apply();
-                Log.d(TAG, "Pruned pending notifications queue to " + pruned.length() + " items");
+                Log.d(TAG, "Pruned normal pending queue to " + pruned.length() + " items");
             }
         } catch (Exception e) {
             Log.e(TAG, "Error pruning normal pending queue", e);
         }
 
-        // 2. Prune strict pending list
-        if (isStrictMode(context)) {
-            synchronized (STRICT_LOCK) {
-                List<JSONObject> strictList = getStrictPendingList(context);
-                List<JSONObject> remainingStrict = new ArrayList<>();
-                boolean removedAnyStrict = false;
-                NotificationManager nm = (NotificationManager) context.getSystemService(Context.NOTIFICATION_SERVICE);
+        // 2. Rebuild/prune strict pending list: keep pool words + deduplicate,
+        // preserving ONLY a word currently open on screen until it is solved.
+        synchronized (STRICT_LOCK) {
+            String openWordId = getOpenQuizWordId(context);
+            List<JSONObject> strictList = getStrictPendingList(context);
+            if (strictList.isEmpty()) {
+                return;
+            }
 
-                for (JSONObject item : strictList) {
-                    String wId = item.optString("wordId", "");
-                    if (validIds.contains(wId)) {
-                        remainingStrict.add(item);
-                    } else {
-                        removedAnyStrict = true;
-                        int nid = item.optInt("notifId", -1);
-                        if (nm != null && nid != -1) {
-                            nm.cancel(nid);
-                        }
-                        Log.d(TAG, "[VOCO_STRICT] Removed strict pending word no longer in pool: " + wId);
+            List<JSONObject> remainingStrict = new ArrayList<>();
+            Set<String> seenStrictWordIds = new HashSet<>();
+            boolean removedAnyStrict = false;
+
+            for (JSONObject item : strictList) {
+                String wId = item.optString("wordId", "").trim();
+                boolean isOpenOnScreen = !openWordId.isEmpty() && openWordId.equals(wId);
+                boolean inPool = !wId.isEmpty() && validIds.contains(wId);
+
+                if ((inPool || isOpenOnScreen) && !seenStrictWordIds.contains(wId)) {
+                    seenStrictWordIds.add(wId);
+                    remainingStrict.add(item);
+                } else {
+                    removedAnyStrict = true;
+                    int nid = item.optInt("notifId", -1);
+                    if (nm != null && nid != -1) {
+                        nm.cancel(nid);
                     }
+                    Log.d(TAG, "[VOCO_STRICT] Removed strict pending word (inPool=" + inPool + ", open="
+                            + isOpenOnScreen + "): " + wId);
                 }
+            }
 
-                if (removedAnyStrict) {
+            if (removedAnyStrict) {
+                if (isStrictMode(context)) {
+                    int visibleCount = 0;
+                    for (JSONObject item : remainingStrict) {
+                        if (item.optBoolean("visible", false)) {
+                            visibleCount++;
+                        }
+                    }
+
+                    while (visibleCount < MAX_VISIBLE) {
+                        JSONObject toPromote = null;
+                        for (JSONObject item : remainingStrict) {
+                            if (!item.optBoolean("visible", false)) {
+                                toPromote = item;
+                                break;
+                            }
+                        }
+                        if (toPromote == null)
+                            break;
+                        try {
+                            toPromote.put("visible", true);
+                            visibleCount++;
+                            int promoteNotifId = toPromote.optInt("notifId",
+                                    getOrAssignStrictNotifId(context, toPromote.optString("wordId", "")));
+                            toPromote.put("notifId", promoteNotifId);
+                            Notification n = buildStrictWordNotification(context, toPromote, false /* quiet */);
+                            if (nm != null && n != null) {
+                                nm.notify(promoteNotifId, n);
+                                Log.d(TAG, "[VOCO_STRICT] Promoted overflow word after section prune: "
+                                        + toPromote.optString("wordText"));
+                            }
+                        } catch (Exception e) {
+                            Log.e(TAG, "Error promoting overflow item after section prune", e);
+                        }
+                    }
+
                     saveStrictPendingList(context, remainingStrict);
                     if (remainingStrict.isEmpty()) {
                         if (nm != null) {
@@ -1042,6 +1343,8 @@ public class VocoAlarmScheduler {
                     } else {
                         updateStrictGroupSummary(context, remainingStrict.size());
                     }
+                } else {
+                    saveStrictPendingList(context, remainingStrict);
                 }
             }
         }
@@ -1176,21 +1479,32 @@ public class VocoAlarmScheduler {
 
         NotificationManager nm = (NotificationManager) context.getSystemService(Context.NOTIFICATION_SERVICE);
         if (nm != null) {
-            // Cancel only Voco reminder notifications (range 50000–99999) when reminders
-            // are explicitly stopped.
-            // This intentionally avoids cancelAll() so that other app notifications are not
-            // affected.
-            int currentId = getPrefs(context).getInt(KEY_NEXT_NOTIF_ID, NOTIF_ID_BASE);
-            for (int id = NOTIF_ID_BASE; id <= currentId; id++) {
-                nm.cancel(id);
+            // Cancel only active Voco reminder notifications in range 50000–99999 without
+            // blocking on 10k Binder IPCs
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                try {
+                    StatusBarNotification[] active = nm.getActiveNotifications();
+                    if (active != null) {
+                        for (StatusBarNotification sbn : active) {
+                            int id = sbn.getId();
+                            if ((id >= NOTIF_ID_BASE && id <= NOTIF_ID_MAX)
+                                    || (id >= NOTIFICATION_STRICT_BASE_ID && id <= NOTIFICATION_STRICT_MAX_ID)) {
+                                nm.cancel(id);
+                            }
+                        }
+                    }
+                } catch (Exception ignored) {
+                }
+            } else {
+                for (JSONObject item : getStrictPendingList(context)) {
+                    int nid = item.optInt("notifId", -1);
+                    if (nid != -1)
+                        nm.cancel(nid);
+                }
             }
-            // Also cancel the legacy fixed ID and the strict notification ID
             nm.cancel(NOTIFICATION_ID);
             nm.cancel(NOTIFICATION_STRICT_ID);
             nm.cancel(NOTIFICATION_STRICT_SUMMARY_ID);
-            for (int id = NOTIFICATION_STRICT_BASE_ID; id <= NOTIFICATION_STRICT_MAX_ID; id++) {
-                nm.cancel(id);
-            }
         }
 
         stopStrictForegroundService(context);
@@ -1235,11 +1549,24 @@ public class VocoAlarmScheduler {
         // In Strict mode, use a single fixed ID so reminders do not stack up
         int notifId = strict ? NOTIFICATION_STRICT_ID : getNextNotificationId(context);
 
-        // If strict mode is active, clear any lingering stacked notifications
+        // If strict mode is active, clear any lingering stacked non-strict
+        // notifications quickly
         if (strict) {
-            int currentId = getPrefs(context).getInt(KEY_NEXT_NOTIF_ID, NOTIF_ID_BASE);
-            for (int id = NOTIF_ID_BASE; id <= currentId; id++) {
-                nm.cancel(id);
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                try {
+                    StatusBarNotification[] active = nm.getActiveNotifications();
+                    if (active != null) {
+                        for (StatusBarNotification sbn : active) {
+                            int id = sbn.getId();
+                            if (id >= NOTIF_ID_BASE && id < NOTIFICATION_STRICT_BASE_ID) {
+                                nm.cancel(id);
+                            } else if (id > NOTIFICATION_STRICT_MAX_ID && id <= NOTIF_ID_MAX) {
+                                nm.cancel(id);
+                            }
+                        }
+                    }
+                } catch (Exception ignored) {
+                }
             }
             nm.cancel(NOTIFICATION_ID);
         }
@@ -1640,12 +1967,13 @@ public class VocoAlarmScheduler {
         if (isPersistent) {
             Intent deleteIntent = new Intent(context, VocoAlarmReceiver.class);
             deleteIntent.setAction(ACTION_MORNING_NOTE_DISMISSED);
-            PendingIntent deletePi = PendingIntent.getBroadcast(context, PENDING_INTENT_MORNING_NOTE_DELETE_CODE, deleteIntent, flags);
+            PendingIntent deletePi = PendingIntent.getBroadcast(context, PENDING_INTENT_MORNING_NOTE_DELETE_CODE,
+                    deleteIntent, flags);
 
             builder.setOngoing(true)
-                   .setAutoCancel(false)
-                   .setDeleteIntent(deletePi)
-                   .setOnlyAlertOnce(true);
+                    .setAutoCancel(false)
+                    .setDeleteIntent(deletePi)
+                    .setOnlyAlertOnce(true);
 
             Notification notif = builder.build();
             notif.flags |= Notification.FLAG_NO_CLEAR | Notification.FLAG_ONGOING_EVENT;
@@ -1653,10 +1981,11 @@ public class VocoAlarmScheduler {
 
             setMorningNoteUnread(context, true);
             scheduleMorningNoteReconcileAlarm(context);
-            Log.d(TAG, "[VOCO_MORNING] Delivered persistent morning note notification (id=" + notifId + ") flags=" + notif.flags);
+            Log.d(TAG, "[VOCO_MORNING] Delivered persistent morning note notification (id=" + notifId + ") flags="
+                    + notif.flags);
         } else {
             builder.setAutoCancel(true)
-                   .setOngoing(false);
+                    .setOngoing(false);
             nm.notify(notifId, builder.build());
             if (isMorningNote) {
                 setMorningNoteUnread(context, false);
@@ -1676,6 +2005,19 @@ public class VocoAlarmScheduler {
         if (intervalMins < 1)
             intervalMins = 1;
         createNotificationChannel(context);
+
+        String effectiveWordsJson = (wordsJson != null && !wordsJson.isEmpty())
+                ? wordsJson
+                : getPrefs(context).getString(KEY_WORDS, "[]");
+        int poolCount = 0;
+        try {
+            poolCount = new org.json.JSONArray(effectiveWordsJson).length();
+        } catch (Exception ignored) {
+        }
+        if (poolCount == 0) {
+            Log.w(TAG, "Refusing to start reminder chain with empty word pool (0 words).");
+            return -1L;
+        }
 
         // Cancel previous alarms to avoid duplicates
         cancelAlarms(context);
@@ -1817,7 +2159,8 @@ public class VocoAlarmScheduler {
                 if (!customText.isEmpty()) {
                     notifText = resolvePlaceholders(customText, wordsCount, formattedEnd);
                 } else {
-                    notifText = "Word reminders every " + intervalMins + " min until " + formattedEnd + " (" + wordsCount
+                    notifText = "Word reminders every " + intervalMins + " min until " + formattedEnd + " ("
+                            + wordsCount
                             + " words saved). Tap to open.";
                 }
                 showScheduleNotification(context, NOTIFICATION_SCHEDULE_START_ID, notifTitle, notifText, true);
@@ -1866,8 +2209,9 @@ public class VocoAlarmScheduler {
         // Clear unread persistent morning note and reconcile alarm
         markMorningNoteRead(context);
 
-        // Clear leftover reminder queue
+        // Clear leftover reminder queue and strict pending list
         prefs.edit().putString(KEY_PENDING_QUEUE, "[]").apply();
+        clearStrictPendingList(context);
 
         String startTimeStr = prefs.getString(KEY_SCHEDULE_START_TIME, "08:00");
         String endTimeStr = prefs.getString(KEY_SCHEDULE_END_TIME, "21:00");
@@ -2220,7 +2564,8 @@ public class VocoAlarmScheduler {
         SharedPreferences prefs = getPrefs(context);
         long lastRepost = prefs.getLong(KEY_MORNING_NOTE_LAST_REPOST_MS, 0);
         if (now - lastRepost < 800) {
-            Log.d(TAG, "[VOCO_MORNING] Debounce: dismissed too fast (" + (now - lastRepost) + "ms), scheduling reconcile");
+            Log.d(TAG,
+                    "[VOCO_MORNING] Debounce: dismissed too fast (" + (now - lastRepost) + "ms), scheduling reconcile");
             scheduleMorningNoteReconcileAlarm(context);
             return;
         }
@@ -2232,7 +2577,8 @@ public class VocoAlarmScheduler {
             repostCount = 0;
         }
         if (repostCount >= 8) {
-            Log.w(TAG, "[VOCO_MORNING] Reached rapid repost cap (" + repostCount + " in 10s), deferring to reconcile alarm");
+            Log.w(TAG, "[VOCO_MORNING] Reached rapid repost cap (" + repostCount
+                    + " in 10s), deferring to reconcile alarm");
             scheduleMorningNoteReconcileAlarm(context);
             return;
         }
@@ -2296,7 +2642,8 @@ public class VocoAlarmScheduler {
                 }
             }
             if (!found) {
-                Log.d(TAG, "[VOCO_MORNING] Reconcile: Morning note notification missing from active notifications, reposting");
+                Log.d(TAG,
+                        "[VOCO_MORNING] Reconcile: Morning note notification missing from active notifications, reposting");
                 repostMorningNoteNotification(context);
             } else {
                 Log.d(TAG, "[VOCO_MORNING] Reconcile: Morning note notification is currently active");

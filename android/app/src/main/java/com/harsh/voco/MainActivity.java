@@ -15,8 +15,21 @@ public class MainActivity extends BridgeActivity {
         getOnBackPressedDispatcher().addCallback(this, new OnBackPressedCallback(true) {
             @Override
             public void handleOnBackPressed() {
-                if (getBridge() != null && getBridge().getWebView() != null && getBridge().getWebView().canGoBack()) {
-                    getBridge().getWebView().goBack();
+                if (getBridge() != null && getBridge().getWebView() != null) {
+                    getBridge().getWebView().evaluateJavascript(
+                        "(function(){if(window.__vocoCloseTopSheet&&window.__vocoCloseTopSheet()){return true;}return false;})()",
+                        result -> {
+                            if ("true".equals(result)) {
+                                return;
+                            }
+                            if (getBridge() != null && getBridge().getWebView() != null && getBridge().getWebView().canGoBack()) {
+                                getBridge().getWebView().goBack();
+                            } else {
+                                setEnabled(false);
+                                getOnBackPressedDispatcher().onBackPressed();
+                            }
+                        }
+                    );
                 } else {
                     setEnabled(false);
                     getOnBackPressedDispatcher().onBackPressed();
