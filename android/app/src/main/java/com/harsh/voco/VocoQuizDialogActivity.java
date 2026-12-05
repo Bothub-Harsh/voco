@@ -63,6 +63,7 @@ public class VocoQuizDialogActivity extends AppCompatActivity {
     // Views
     private TextView textHeaderTag;
     private TextView textPendingBadge;
+    private TextView textPendingSubBadge;
     private FrameLayout layoutFlipCard;
     private LinearLayout layoutCardFront;
     private TextView textWord;
@@ -207,6 +208,7 @@ public class VocoQuizDialogActivity extends AppCompatActivity {
 
         textHeaderTag = findViewById(R.id.text_header_tag);
         textPendingBadge = findViewById(R.id.text_pending_badge);
+        textPendingSubBadge = findViewById(R.id.text_pending_subbadge);
         ImageView btnDismissX = findViewById(R.id.btn_dismiss_x);
         btnDismissX.setOnClickListener(v -> dismissQuiz());
 
@@ -280,7 +282,8 @@ public class VocoQuizDialogActivity extends AppCompatActivity {
      * If no other pending words exist -> "Close".
      */
     public void updateBottomButton() {
-        int otherPending = VocoAlarmScheduler.isStrictMode(this)
+        boolean isStrict = VocoAlarmScheduler.isStrictMode(this);
+        int otherPending = isStrict
                 ? VocoAlarmScheduler.getOtherStrictPendingCount(this, wordId)
                 : VocoAlarmScheduler.getOtherPendingNotificationCount(this, wordId);
         float density = getResources().getDisplayMetrics().density;
@@ -291,19 +294,51 @@ public class VocoQuizDialogActivity extends AppCompatActivity {
         if (btnBottomAction != null) {
             btnBottomAction.setBackground(VocoTheme.createButtonDrawable(currentTheme.accent, currentTheme.accentHover, 12f, density));
             btnBottomAction.setTextColor(Color.WHITE);
+            btnBottomAction.setText(otherPending > 0 ? "Next" : "Close");
         }
 
-        if (otherPending > 0) {
-            if (btnBottomAction != null) btnBottomAction.setText("Next");
+        if (isStrict) {
+            VocoAlarmScheduler.StrictCounts counts = VocoAlarmScheduler.getStrictCounts(this);
+            // Total unsolved includes the currently displayed word if solved-pending, or at least otherPending + 1 if active
+            int totalLeft = counts.totalUnsolved;
             if (textPendingBadge != null) {
-                textPendingBadge.setVisibility(View.VISIBLE);
-                textPendingBadge.setText("+" + otherPending + " more");
-                textPendingBadge.setTextColor(currentTheme.textMuted);
+                if (totalLeft > 0) {
+                    textPendingBadge.setVisibility(View.VISIBLE);
+                    textPendingBadge.setText(totalLeft + " left");
+                    textPendingBadge.setTextColor(currentTheme.textMuted);
+                } else {
+                    textPendingBadge.setVisibility(View.GONE);
+                }
+            }
+            if (textPendingSubBadge != null) {
+                if (totalLeft > 0 && counts.waitingCount > 0) {
+                    String detail = counts.visibleCount + " shown, " + counts.waitingCount + " waiting";
+                    textPendingSubBadge.setVisibility(View.VISIBLE);
+                    textPendingSubBadge.setText(detail);
+                    textPendingSubBadge.setTextColor(currentTheme.textMuted);
+                    // Hide second line cleanly if it truncates on narrow screens or extra-large fonts
+                    textPendingSubBadge.post(() -> {
+                        android.text.Layout l = textPendingSubBadge.getLayout();
+                        if (l != null && l.getEllipsisCount(0) > 0) {
+                            textPendingSubBadge.setVisibility(View.GONE);
+                        }
+                    });
+                } else {
+                    textPendingSubBadge.setVisibility(View.GONE);
+                }
             }
         } else {
-            if (btnBottomAction != null) btnBottomAction.setText("Close");
+            if (textPendingSubBadge != null) {
+                textPendingSubBadge.setVisibility(View.GONE);
+            }
             if (textPendingBadge != null) {
-                textPendingBadge.setVisibility(View.GONE);
+                if (otherPending > 0) {
+                    textPendingBadge.setVisibility(View.VISIBLE);
+                    textPendingBadge.setText((otherPending + 1) + " left");
+                    textPendingBadge.setTextColor(currentTheme.textMuted);
+                } else {
+                    textPendingBadge.setVisibility(View.GONE);
+                }
             }
         }
     }

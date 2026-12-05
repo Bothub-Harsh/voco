@@ -218,10 +218,14 @@ public class VocoTheme {
             textHeaderTag.setTextColor(accent);
         }
 
-        // 3. Header Pending Badge ("+N more")
+        // 3. Header Pending Badge ("N left" & optional "40 shown, 30 waiting")
         TextView textPendingBadge = activity.findViewById(R.id.text_pending_badge);
         if (textPendingBadge != null) {
             textPendingBadge.setTextColor(textMuted);
+        }
+        TextView textPendingSubBadge = activity.findViewById(R.id.text_pending_subbadge);
+        if (textPendingSubBadge != null) {
+            textPendingSubBadge.setTextColor(textMuted);
         }
 
         // 4. Header Dismiss 'X' Button

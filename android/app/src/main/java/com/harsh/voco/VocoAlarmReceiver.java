@@ -204,6 +204,16 @@ public class VocoAlarmReceiver extends BroadcastReceiver {
             // 1. Reconcile existing pending notifications against active status
             VocoAlarmScheduler.reconcileStrictNotifications(context);
 
+            // 1b. Enforce backlog pause threshold when unsolved >= limit
+            VocoAlarmScheduler.StrictCounts strictCounts = VocoAlarmScheduler.getStrictCounts(context);
+            if (strictCounts.isBacklogPaused) {
+                Log.d(TAG, "[VOCO_STRICT] Backlog pause active (unsolved=" + strictCounts.totalUnsolved
+                        + ", limit=" + strictCounts.backlogPauseLimit + "). Skipping new word addition.");
+                VocoAlarmScheduler.updateStrictGroupSummary(context, strictCounts.totalUnsolved);
+                scheduleNextIntervalAlarm(context, prefs, intervalMins, currentGen);
+                return;
+            }
+
             // 2. Select a candidate word not already in the strict pending list (no cap on pending)
             String wordsJson = prefs.getString(VocoAlarmScheduler.KEY_WORDS, "[]");
             try {

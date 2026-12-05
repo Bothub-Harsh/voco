@@ -56,13 +56,53 @@ public class VocoAlarmScheduler {
     public static final String KEY_STRICT_RECENTLY_SOLVED = "strict_recently_solved";
     public static final String KEY_STRICT_WORD_ID_MAP = "strict_word_id_map";
     public static final String KEY_OPEN_QUIZ_WORD_ID = "open_quiz_word_id";
+    public static final String KEY_BACKLOG_PAUSE_LIMIT = "strict_backlog_pause_limit";
+    public static final int DEFAULT_BACKLOG_PAUSE_LIMIT = 20;
     public static final String KEY_LAST_STRICT_REPOST_TIME_PREFIX = "last_strict_repost_time_";
     public static final String KEY_STRICT_REPOST_COUNT_PREFIX = "strict_repost_count_";
 
     public static final String CHANNEL_STRICT_ID = "voco_strict_reminders";
     public static final String CHANNEL_STRICT_NAME = "Voco Strict Practice Reminders";
+    public static final String CHANNEL_STRICT_SILENT_ID = "voco_strict_silent";
+    public static final String CHANNEL_STRICT_SILENT_NAME = "Voco Strict Practice (Silent)";
     public static final String CHANNEL_STRICT_SUMMARY_ID = "voco_strict_summary";
     public static final String CHANNEL_STRICT_SUMMARY_NAME = "Voco Practice Summary";
+
+    public static final class StrictCounts {
+        public final int totalUnsolved;
+        public final int visibleCount;
+        public final int waitingCount;
+        public final int backlogPauseLimit;
+        public final boolean isBacklogPaused;
+        public final int wordsToSolveToResume;
+
+        public StrictCounts(int totalUnsolved, int visibleCount, int backlogPauseLimit) {
+            this.totalUnsolved = Math.max(0, totalUnsolved);
+            this.visibleCount = Math.max(0, Math.min(visibleCount, this.totalUnsolved));
+            this.waitingCount = Math.max(0, this.totalUnsolved - this.visibleCount);
+            this.backlogPauseLimit = Math.max(0, backlogPauseLimit);
+            this.isBacklogPaused = this.backlogPauseLimit > 0 && this.totalUnsolved >= this.backlogPauseLimit;
+            this.wordsToSolveToResume = this.isBacklogPaused
+                    ? (this.totalUnsolved - this.backlogPauseLimit + 1)
+                    : 0;
+        }
+
+        public String formatSummaryLine() {
+            String base = totalUnsolved + " unsolved - " + visibleCount + " shown";
+            if (waitingCount > 0) {
+                base += ", " + waitingCount + " waiting";
+            }
+            return base;
+        }
+
+        public String formatPausedLine() {
+            if (!isBacklogPaused) {
+                return "";
+            }
+            return "Paused - finish " + wordsToSolveToResume
+                    + (wordsToSolveToResume == 1 ? " word" : " words") + " to resume";
+        }
+    }
 
     public static final String GROUP_KEY_STRICT = "com.harsh.voco.STRICT_REMINDERS";
     public static final int NOTIFICATION_STRICT_SUMMARY_ID = 44400;
@@ -333,28 +373,61 @@ public class VocoAlarmScheduler {
         }
     }
 
+    public static int getBacklogPauseLimit(Context context) {
+        if (context == null)
+            return DEFAULT_BACKLOG_PAUSE_LIMIT;
+        SharedPreferences prefs = getPrefs(context);
+        if (!prefs.contains(KEY_BACKLOG_PAUSE_LIMIT)) {
+            return DEFAULT_BACKLOG_PAUSE_LIMIT;
+        }
+        return Math.max(0, prefs.getInt(KEY_BACKLOG_PAUSE_LIMIT, DEFAULT_BACKLOG_PAUSE_LIMIT));
+    }
+
+    public static void setBacklogPauseLimit(Context context, int limit) {
+        if (context == null)
+            return;
+        int sanitized = Math.max(0, limit);
+        getPrefs(context).edit().putInt(KEY_BACKLOG_PAUSE_LIMIT, sanitized).commit();
+        if (isStrictMode(context)) {
+            StrictCounts counts = getStrictCounts(context);
+            if (counts.totalUnsolved > 0) {
+                updateStrictGroupSummary(context, counts.totalUnsolved);
+            }
+        }
+    }
+
+    public static boolean isBacklogPaused(Context context) {
+        if (context == null || !isStrictMode(context))
+            return false;
+        return getStrictCounts(context).isBacklogPaused;
+    }
+
+    public static StrictCounts getStrictCounts(Context context) {
+        if (context == null) {
+            return new StrictCounts(0, 0, DEFAULT_BACKLOG_PAUSE_LIMIT);
+        }
+        synchronized (STRICT_LOCK) {
+            List<JSONObject> list = getStrictPendingList(context);
+            int vis = 0;
+            for (JSONObject item : list) {
+                if (item.optBoolean("visible", false)) {
+                    vis++;
+                }
+            }
+            return new StrictCounts(list.size(), vis, getBacklogPauseLimit(context));
+        }
+    }
+
     public static int getStrictPendingCount(Context context) {
-        return getStrictPendingList(context).size();
+        return getStrictCounts(context).totalUnsolved;
     }
 
     public static int getStrictVisibleCount(Context context) {
-        int count = 0;
-        for (JSONObject item : getStrictPendingList(context)) {
-            if (item.optBoolean("visible", false)) {
-                count++;
-            }
-        }
-        return count;
+        return getStrictCounts(context).visibleCount;
     }
 
     public static int getStrictOverflowCount(Context context) {
-        int count = 0;
-        for (JSONObject item : getStrictPendingList(context)) {
-            if (!item.optBoolean("visible", false)) {
-                count++;
-            }
-        }
-        return count;
+        return getStrictCounts(context).waitingCount;
     }
 
     public static boolean isStrictWordPending(Context context, String wordId) {
@@ -471,6 +544,7 @@ public class VocoAlarmScheduler {
             }
             if (solvedItem != null) {
                 recordRecentlySolvedWord(context, wordId);
+                cancelStrictWordRepostAlarm(context, wordId);
 
                 int notifId = solvedItem.optInt("notifId", -1);
                 NotificationManager nm = (NotificationManager) context.getSystemService(Context.NOTIFICATION_SERVICE);
@@ -650,6 +724,21 @@ public class VocoAlarmScheduler {
                 nm.createNotificationChannel(strictChannel);
             }
 
+            NotificationChannel silentChannel = nm.getNotificationChannel(CHANNEL_STRICT_SILENT_ID);
+            if (silentChannel == null) {
+                silentChannel = new NotificationChannel(
+                        CHANNEL_STRICT_SILENT_ID,
+                        CHANNEL_STRICT_SILENT_NAME,
+                        NotificationManager.IMPORTANCE_LOW);
+                silentChannel.setDescription("Quietly restored or promoted strict practice cards");
+                silentChannel.enableLights(false);
+                silentChannel.enableVibration(false);
+                silentChannel.setSound(null, null);
+                silentChannel.setShowBadge(true);
+                silentChannel.setLockscreenVisibility(NotificationCompat.VISIBILITY_PUBLIC);
+                nm.createNotificationChannel(silentChannel);
+            }
+
             NotificationChannel summaryChannel = nm.getNotificationChannel(CHANNEL_STRICT_SUMMARY_ID);
             if (summaryChannel == null) {
                 summaryChannel = new NotificationChannel(
@@ -726,13 +815,16 @@ public class VocoAlarmScheduler {
         PendingIntent deletePi = PendingIntent.getBroadcast(context, notifId, deleteIntent, flags);
 
         String upperWord = (!wordText.isEmpty()) ? wordText.toUpperCase() : "VOCABULARY";
-        return new NotificationCompat.Builder(context, CHANNEL_STRICT_ID)
+        String channelId = alert ? CHANNEL_STRICT_ID : CHANNEL_STRICT_SILENT_ID;
+        int priority = alert ? NotificationCompat.PRIORITY_MAX : NotificationCompat.PRIORITY_LOW;
+
+        NotificationCompat.Builder builder = new NotificationCompat.Builder(context, channelId)
                 .setSmallIcon(R.drawable.ic_stat_voco)
                 .setContentTitle("Voco — Word Practice (Strict) 📚")
                 .setContentText("What does " + upperWord + " mean?")
                 .setStyle(new NotificationCompat.BigTextStyle()
                         .bigText("What does " + upperWord + " mean?\nTap to solve flashcard and clear reminder!"))
-                .setPriority(NotificationCompat.PRIORITY_MAX)
+                .setPriority(priority)
                 .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
                 .setAutoCancel(false)
                 .setOngoing(true)
@@ -740,8 +832,15 @@ public class VocoAlarmScheduler {
                 .setGroup(GROUP_KEY_STRICT)
                 .setColor(Color.parseColor("#4F46E5"))
                 .setContentIntent(pi)
-                .setDeleteIntent(deletePi)
-                .build();
+                .setDeleteIntent(deletePi);
+
+        if (!alert) {
+            builder.setSilent(true);
+            builder.setSound(null);
+            builder.setVibrate(null);
+        }
+
+        return builder.build();
     }
 
     public static Notification buildStrictGroupSummaryNotification(Context context, int pendingCount) {
@@ -773,31 +872,19 @@ public class VocoAlarmScheduler {
         PendingIntent deletePi = PendingIntent.getBroadcast(context, NOTIFICATION_STRICT_SUMMARY_ID, deleteIntent,
                 flags);
 
-        int totalCount = pending.size();
-        int visibleCount = 0;
-        for (JSONObject item : pending) {
-            if (item.optBoolean("visible", false)) {
-                visibleCount++;
-            }
-        }
-        int overflowCount = Math.max(0, totalCount - visibleCount);
-
+        StrictCounts counts = getStrictCounts(context);
         String title = "Voco — Practice Reminders (Strict)";
-        String content;
-        String summaryText;
-
-        if (overflowCount > 0) {
-            content = visibleCount + (visibleCount == 1 ? " unsolved word" : " unsolved words") + " • +" + overflowCount
-                    + " more waiting";
-            summaryText = totalCount + " pending (+" + overflowCount + " waiting)";
-        } else {
-            content = totalCount + (totalCount == 1 ? " unsolved word" : " unsolved words");
-            summaryText = totalCount + " pending";
-        }
+        String content = counts.formatSummaryLine();
+        String pausedLine = counts.formatPausedLine();
+        String summaryText = counts.isBacklogPaused ? pausedLine : content;
 
         NotificationCompat.InboxStyle inboxStyle = new NotificationCompat.InboxStyle();
         inboxStyle.setBigContentTitle(title);
         inboxStyle.setSummaryText(summaryText);
+
+        if (counts.isBacklogPaused) {
+            inboxStyle.addLine(pausedLine);
+        }
 
         int shownLines = 0;
         for (JSONObject item : pending) {
@@ -807,11 +894,11 @@ public class VocoAlarmScheduler {
                 shownLines++;
             }
         }
-        if (overflowCount > 0) {
-            inboxStyle.addLine("+ " + overflowCount + " more waiting in line");
+        if (counts.waitingCount > 0) {
+            inboxStyle.addLine("+ " + counts.waitingCount + " waiting in line");
         }
 
-        return new NotificationCompat.Builder(context, CHANNEL_STRICT_SUMMARY_ID)
+        NotificationCompat.Builder builder = new NotificationCompat.Builder(context, CHANNEL_STRICT_SUMMARY_ID)
                 .setSmallIcon(R.drawable.ic_stat_voco)
                 .setContentTitle(title)
                 .setContentText(content)
@@ -820,11 +907,17 @@ public class VocoAlarmScheduler {
                 .setGroup(GROUP_KEY_STRICT)
                 .setGroupSummary(true)
                 .setOngoing(true)
+                .setSilent(true)
                 .setOnlyAlertOnce(true)
                 .setColor(Color.parseColor("#4F46E5"))
                 .setContentIntent(pi)
-                .setDeleteIntent(deletePi)
-                .build();
+                .setDeleteIntent(deletePi);
+
+        if (counts.isBacklogPaused) {
+            builder.setSubText(pausedLine);
+        }
+
+        return builder.build();
     }
 
     public static void updateStrictGroupSummary(Context context, int pendingCount) {
@@ -1046,6 +1139,29 @@ public class VocoAlarmScheduler {
             am.setAndAllowWhileIdle(AlarmManager.ELAPSED_REALTIME_WAKEUP, triggerAt, pi);
         } else {
             am.set(AlarmManager.ELAPSED_REALTIME_WAKEUP, triggerAt, pi);
+        }
+    }
+
+    public static void cancelStrictWordRepostAlarm(Context context, String wordId) {
+        if (context == null || wordId == null || wordId.isEmpty())
+            return;
+        AlarmManager am = (AlarmManager) context.getSystemService(Context.ALARM_SERVICE);
+        if (am == null)
+            return;
+
+        Intent intent = new Intent(context, VocoAlarmReceiver.class);
+        intent.setAction(ACTION_STRICT_REPOST);
+        intent.putExtra(VocoQuizDialogActivity.EXTRA_WORD_ID, wordId);
+
+        int notifId = getOrAssignStrictNotifId(context, wordId);
+        int flags = PendingIntent.FLAG_NO_CREATE;
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+            flags |= PendingIntent.FLAG_IMMUTABLE;
+        }
+        PendingIntent pi = PendingIntent.getBroadcast(context, notifId, intent, flags);
+        if (pi != null) {
+            am.cancel(pi);
+            pi.cancel();
         }
     }
 

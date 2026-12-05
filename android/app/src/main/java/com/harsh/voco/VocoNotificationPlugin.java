@@ -366,11 +366,19 @@ public class VocoNotificationPlugin extends Plugin {
 
         Context ctx = getContext();
         if (VocoAlarmScheduler.isStrictMode(ctx)) {
-            int pendingCount = VocoAlarmScheduler.getStrictPendingCount(ctx);
-            if (pendingCount >= VocoAlarmScheduler.STRICT_CAP) {
-                Log.d(TAG, "[VOCO_STRICT] sendTestNotification called but at STRICT_CAP (" + pendingCount + "/"
-                        + VocoAlarmScheduler.STRICT_CAP + ")");
+            VocoAlarmScheduler.StrictCounts strictCounts = VocoAlarmScheduler.getStrictCounts(ctx);
+            if (strictCounts.isBacklogPaused) {
+                Log.d(TAG, "[VOCO_STRICT] sendTestNotification paused by backlog limit (unsolved="
+                        + strictCounts.totalUnsolved + ", limit=" + strictCounts.backlogPauseLimit + ")");
                 VocoAlarmScheduler.reconcileStrictNotifications(ctx);
+                VocoAlarmScheduler.updateStrictGroupSummary(ctx, strictCounts.totalUnsolved);
+                JSObject pausedRet = new JSObject();
+                pausedRet.put("success", false);
+                pausedRet.put("paused", true);
+                pausedRet.put("wordsToSolveToResume", strictCounts.wordsToSolveToResume);
+                pausedRet.put("message", strictCounts.formatPausedLine());
+                call.resolve(pausedRet);
+                return;
             } else {
                 try {
                     org.json.JSONObject testItem = new org.json.JSONObject();
@@ -511,12 +519,8 @@ public class VocoNotificationPlugin extends Plugin {
     @PluginMethod
     public void getStrictState(PluginCall call) {
         Context ctx = getContext();
-        JSObject ret = new JSObject();
-        ret.put("isStrict", VocoAlarmScheduler.isStrictMode(ctx));
-        ret.put("visibleCount", VocoAlarmScheduler.getStrictVisibleCount(ctx));
-        ret.put("overflowCount", VocoAlarmScheduler.getStrictOverflowCount(ctx));
+        JSObject ret = buildStrictStateObject(ctx);
         java.util.List<org.json.JSONObject> pending = VocoAlarmScheduler.getStrictPendingList(ctx);
-        ret.put("totalPending", pending.size());
         com.getcapacitor.JSArray arr = new com.getcapacitor.JSArray();
         for (org.json.JSONObject item : pending) {
             JSObject o = new JSObject();
@@ -528,6 +532,34 @@ public class VocoNotificationPlugin extends Plugin {
         }
         ret.put("pending", arr);
         call.resolve(ret);
+    }
+
+    @PluginMethod
+    public void setBacklogPauseLimit(PluginCall call) {
+        Integer limitObj = call.getInt("limit");
+        int limit = (limitObj != null) ? Math.max(0, limitObj) : VocoAlarmScheduler.DEFAULT_BACKLOG_PAUSE_LIMIT;
+        Context ctx = getContext();
+        VocoAlarmScheduler.setBacklogPauseLimit(ctx, limit);
+        JSObject ret = buildStrictStateObject(ctx);
+        ret.put("success", true);
+        call.resolve(ret);
+    }
+
+    private JSObject buildStrictStateObject(Context ctx) {
+        VocoAlarmScheduler.StrictCounts counts = VocoAlarmScheduler.getStrictCounts(ctx);
+        JSObject ret = new JSObject();
+        ret.put("isStrict", VocoAlarmScheduler.isStrictMode(ctx));
+        ret.put("totalUnsolved", counts.totalUnsolved);
+        ret.put("visibleCount", counts.visibleCount);
+        ret.put("waitingCount", counts.waitingCount);
+        ret.put("overflowCount", counts.waitingCount);
+        ret.put("totalPending", counts.totalUnsolved);
+        ret.put("backlogPauseLimit", counts.backlogPauseLimit);
+        ret.put("isBacklogPaused", counts.isBacklogPaused);
+        ret.put("wordsToSolveToResume", counts.wordsToSolveToResume);
+        ret.put("summaryLine", counts.formatSummaryLine());
+        ret.put("pausedLine", counts.formatPausedLine());
+        return ret;
     }
 
     @PluginMethod
