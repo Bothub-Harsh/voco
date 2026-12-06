@@ -35,7 +35,9 @@ import {
 } from '../db/indexedDb';
 import { EditWordModal } from './EditWordModal';
 import { FormattedMeaning } from './FormattedMeaning';
+import { BottomSheet } from './BottomSheet';
 import { speak, stopSpeech, isTtsAvailable } from '../services/tts';
+import { useStyle } from '../services/style';
 
 interface WordListProps {
   words: VocabularyWord[];
@@ -138,6 +140,9 @@ export const WordList: React.FC<WordListProps> = ({
   const undoToastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const ttsAvailable = isTtsAvailable();
+  const { style: activeStyle } = useStyle();
+  const isEditorial = activeStyle === 'editorial';
+  const isPlayful = activeStyle === 'playful';
 
   const userSections = useMemo(
     () => sections.filter((s) => s.id !== ALL_WORDS_SECTION_ID),
@@ -159,16 +164,7 @@ export const WordList: React.FC<WordListProps> = ({
     setIsSubmittingAction(false);
   }, []);
 
-  useEffect(() => {
-    if (!actionSheetSection) return;
-    const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
-        closeActionSheet();
-      }
-    };
-    window.addEventListener('keydown', handleKeyDown);
-    return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [actionSheetSection, closeActionSheet]);
+  // Bottom Sheet manages its own Escape, popstate, scroll-lock, and focus restoration.
 
   // Undo Toast Timer Auto-Dismiss
   const showUndoToast = useCallback((toast: UndoToastState) => {
@@ -212,28 +208,7 @@ export const WordList: React.FC<WordListProps> = ({
     }
   };
 
-  // Lock body scrolling when any modal is active
-  useEffect(() => {
-    const isAnyModalOpen =
-      showDeleteConfirm ||
-      showCreateSectionModal ||
-      Boolean(actionSheetSection) ||
-      Boolean(manageSectionsWord) ||
-      showBatchAddModal;
-
-    if (!isAnyModalOpen) return;
-    const original = document.body.style.overflow;
-    document.body.style.overflow = 'hidden';
-    return () => {
-      document.body.style.overflow = original;
-    };
-  }, [
-    showDeleteConfirm,
-    showCreateSectionModal,
-    actionSheetSection,
-    manageSectionsWord,
-    showBatchAddModal,
-  ]);
+  // Body scroll lock, Escape, Android back, and focus are managed by BottomSheet.
 
   const handleSpeak = useCallback(async (word: VocabularyWord) => {
     if (speakingId === word.id) {
@@ -538,15 +513,15 @@ export const WordList: React.FC<WordListProps> = ({
   if (words.length === 0) {
     return (
       <div className="animate-fade-in-up">
-        <div className="bg-white dark:bg-[#1B1D25] rounded-2xl shadow-card border border-slate-200/90 dark:border-[#30333E] p-10 text-center transition-colors">
-          <div className="w-14 h-14 bg-indigo-50 dark:bg-[#6554F5]/15 text-[#6554F5] rounded-2xl flex items-center justify-center mx-auto mb-4 border border-indigo-100 dark:border-[#6554F5]/30">
+        <div className="bg-voco-card rounded-card shadow-card border border-voco-border p-10 text-center transition-colors">
+          <div className="w-14 h-14 bg-voco-accent-soft text-voco-accent rounded-card flex items-center justify-center mx-auto mb-4 border border-voco-accent-border">
             <Sparkles className="w-7 h-7" />
           </div>
-          <h3 className="text-base font-bold text-slate-800 dark:text-zinc-100 mb-1.5">
+          <h3 className="text-base font-bold text-voco-primary mb-1.5">
             No words saved yet
           </h3>
-          <p className="text-sm text-slate-400 dark:text-zinc-400 max-w-xs mx-auto leading-relaxed">
-            Go to the <strong className="text-slate-600 dark:text-zinc-300">Add Words</strong> tab to start building your vocabulary.
+          <p className="text-sm text-voco-muted max-w-xs mx-auto leading-relaxed">
+            Go to the <strong className="text-voco-secondary">Add Words</strong> tab to start building your vocabulary.
           </p>
         </div>
       </div>
@@ -559,18 +534,18 @@ export const WordList: React.FC<WordListProps> = ({
     <div className="space-y-3 animate-fade-in-up relative">
       {/* ━━ Sticky Top Selection Toolbar (pinned at TOP while scrolling) ━━ */}
       {isSelectionActive && (
-        <div className="sticky top-0 z-30 bg-[#F8FAFC]/95 dark:bg-[#121318]/95 backdrop-blur-md py-2 px-3 rounded-2xl border border-indigo-200/90 dark:border-[#8875F5]/30 shadow-md flex items-center justify-between gap-1.5 animate-fade-in-up flex-wrap">
-          <div className="flex items-center space-x-2 min-w-0">
+        <div className="sticky top-0 z-30 bg-voco-page/95 backdrop-blur-md py-2 px-3 rounded-card border border-voco-accent-border shadow-elevated flex items-center justify-between gap-1.5 animate-fade-in-up flex-wrap">
+          <div className="flex items-center space-x-1 min-w-0">
             <button
               type="button"
               onClick={handleCancelSelection}
-              className="p-1 rounded-lg text-slate-400 hover:text-slate-700 dark:hover:text-zinc-200 hover:bg-slate-100 dark:hover:bg-zinc-850 transition-colors shrink-0"
+              className="min-w-[44px] min-h-[44px] -my-1.5 -ml-1 flex items-center justify-center rounded-control text-voco-muted hover:text-voco-primary hover:bg-voco-hover transition-colors shrink-0 cursor-pointer"
               title="Cancel selection"
               aria-label="Cancel selection"
             >
               <X className="w-4 h-4" />
             </button>
-            <span className="font-bold text-xs text-indigo-950 dark:text-zinc-100 truncate">
+            <span className="font-bold text-xs text-voco-primary truncate">
               {selectedIds.size} {selectedIds.size === 1 ? 'word' : 'words'}
             </span>
           </div>
@@ -579,7 +554,7 @@ export const WordList: React.FC<WordListProps> = ({
             <button
               type="button"
               onClick={handleSelectAll}
-              className="px-2 py-1 text-xs font-semibold text-[#6554F5] dark:text-[#8172F8] hover:bg-indigo-50 dark:hover:bg-zinc-800 rounded-lg transition-colors"
+              className="min-h-[44px] px-2.5 py-1.5 text-xs font-semibold text-voco-accent hover:bg-voco-accent-soft rounded-control transition-colors cursor-pointer"
             >
               {selectedIds.size === filteredWords.length && selectedIds.size > 0 ? 'Deselect All' : 'Select All'}
             </button>
@@ -593,7 +568,7 @@ export const WordList: React.FC<WordListProps> = ({
                 setShowBatchAddModal(true);
               }}
               disabled={selectedIds.size === 0 || userSections.length === 0}
-              className="inline-flex items-center space-x-1 px-2.5 py-1.5 bg-indigo-50 dark:bg-[#6554F5]/15 hover:bg-indigo-100 dark:hover:bg-[#6554F5]/25 text-[#6554F5] dark:text-[#8875F5] disabled:opacity-40 rounded-xl text-xs font-semibold border border-indigo-200 dark:border-[#6554F5]/30 transition-all"
+              className="min-h-[44px] inline-flex items-center space-x-1 px-2.5 py-1.5 bg-voco-accent-soft hover:bg-voco-hover text-voco-accent disabled:opacity-40 rounded-control text-xs font-semibold border border-voco-accent-border transition-all cursor-pointer"
               title={userSections.length === 0 ? 'Create a section first' : 'Add selected words to a section'}
             >
               <FolderPlus className="w-3.5 h-3.5" />
@@ -606,7 +581,7 @@ export const WordList: React.FC<WordListProps> = ({
                 type="button"
                 onClick={handleBatchRemoveFromCurrentSection}
                 disabled={selectedIds.size === 0}
-                className="inline-flex items-center space-x-1 px-2.5 py-1.5 bg-amber-50 dark:bg-amber-950/40 hover:bg-amber-100 text-amber-700 dark:text-amber-300 disabled:opacity-40 rounded-xl text-xs font-semibold border border-amber-200 dark:border-amber-800 transition-all"
+                className="min-h-[44px] inline-flex items-center space-x-1 px-2.5 py-1.5 bg-voco-warning-soft hover:opacity-90 text-voco-warning disabled:opacity-40 rounded-control text-xs font-semibold border border-voco-warning/30 transition-all cursor-pointer"
                 title="Remove selected words from this section"
               >
                 <FolderMinus className="w-3.5 h-3.5" />
@@ -618,7 +593,7 @@ export const WordList: React.FC<WordListProps> = ({
               type="button"
               onClick={handleDeleteSelectedClick}
               disabled={selectedIds.size === 0}
-              className="inline-flex items-center space-x-1 px-2.5 py-1.5 bg-rose-600 hover:bg-rose-700 active:bg-rose-800 disabled:opacity-40 text-white rounded-xl text-xs font-semibold shadow-xs transition-all"
+              className="min-h-[44px] inline-flex items-center space-x-1 px-3 py-1.5 bg-voco-danger hover:opacity-90 disabled:opacity-40 text-voco-on-accent rounded-control text-xs font-semibold shadow-xs transition-all cursor-pointer"
             >
               <Trash2 className="w-3.5 h-3.5" />
               <span>Delete</span>
@@ -633,18 +608,18 @@ export const WordList: React.FC<WordListProps> = ({
         <button
           type="button"
           onClick={() => onSelectSection && onSelectSection(ALL_WORDS_SECTION_ID)}
-          className={`shrink-0 inline-flex items-center space-x-1.5 px-3 py-1.5 rounded-full text-xs font-bold transition-all border ${
+          className={`shrink-0 min-h-[44px] inline-flex items-center space-x-1.5 px-3.5 py-2 rounded-pill text-xs font-bold transition-all border cursor-pointer ${
             activeSectionId === ALL_WORDS_SECTION_ID
-              ? 'bg-[#6554F5] text-white border-[#6554F5] shadow-xs'
-              : 'bg-white dark:bg-[#1B1D25] text-slate-700 dark:text-zinc-300 border-slate-200/90 dark:border-[#30333E] hover:border-slate-300 dark:hover:border-zinc-700'
+              ? 'bg-voco-accent text-voco-on-accent border-voco-accent shadow-xs'
+              : 'bg-voco-card text-voco-secondary border-voco-border hover:border-voco-border-strong'
           }`}
         >
           <span>All Words</span>
           <span
-            className={`text-[10px] px-1.5 py-0.2 rounded-full font-semibold ${
+            className={`text-[10px] px-1.5 py-0.5 rounded-pill font-semibold ${
               activeSectionId === ALL_WORDS_SECTION_ID
-                ? 'bg-white/20 text-white'
-                : 'bg-slate-100 dark:bg-zinc-800 text-slate-500 dark:text-zinc-400'
+                ? 'bg-voco-on-accent/20 text-voco-on-accent'
+                : 'bg-voco-surface text-voco-muted'
             }`}
           >
             {words.length}
@@ -658,27 +633,23 @@ export const WordList: React.FC<WordListProps> = ({
           return (
             <div
               key={sec.id}
-              className={`shrink-0 inline-flex items-center rounded-full text-xs font-bold transition-all border pl-3 pr-1 py-0.5 ${
+              className={`shrink-0 min-h-[44px] inline-flex items-center rounded-pill text-xs font-bold transition-all border pl-3 pr-1 ${
                 isActive
-                  ? 'bg-[#6554F5] text-white border-[#6554F5] shadow-xs'
-                  : 'bg-white dark:bg-[#1B1D25] text-slate-700 dark:text-zinc-300 border-slate-200/90 dark:border-[#30333E] hover:border-slate-300 dark:hover:border-zinc-700'
+                  ? 'bg-voco-accent text-voco-on-accent border-voco-accent shadow-xs'
+                  : 'bg-voco-card text-voco-secondary border-voco-border hover:border-voco-border-strong'
               }`}
-              style={{
-                backgroundColor: isActive ? 'var(--voco-accent, #6554F5)' : undefined,
-                borderColor: isActive ? 'var(--voco-accent, #6554F5)' : undefined,
-              }}
             >
               <button
                 type="button"
                 onClick={() => onSelectSection && onSelectSection(sec.id)}
-                className="inline-flex items-center space-x-1.5 py-1 cursor-pointer focus:outline-none"
+                className="min-h-[40px] inline-flex items-center space-x-1.5 py-1 cursor-pointer focus:outline-none"
               >
                 <span className="truncate max-w-[120px]">{sec.name}</span>
                 <span
-                  className={`text-[10px] px-1.5 py-0.2 rounded-full font-semibold ${
+                  className={`text-[10px] px-1.5 py-0.5 rounded-pill font-semibold ${
                     isActive
-                      ? 'bg-white/20 text-white'
-                      : 'bg-slate-100 dark:bg-zinc-800 text-slate-500 dark:text-zinc-400'
+                      ? 'bg-voco-on-accent/20 text-voco-on-accent'
+                      : 'bg-voco-surface text-voco-muted'
                   }`}
                 >
                   {count}
@@ -693,10 +664,10 @@ export const WordList: React.FC<WordListProps> = ({
                   e.preventDefault();
                   openSectionActionSheet(sec);
                 }}
-                className={`ml-1 w-7 h-7 flex items-center justify-center rounded-full transition-colors cursor-pointer relative before:absolute before:-inset-1.5 ${
+                className={`ml-0.5 min-w-[44px] min-h-[44px] -my-1 -mr-0.5 flex items-center justify-center rounded-pill transition-colors cursor-pointer ${
                   isActive
-                    ? 'text-white/80 hover:text-white hover:bg-white/20 active:bg-white/30'
-                    : 'text-slate-400 hover:text-slate-700 dark:hover:text-zinc-200 hover:bg-slate-100 dark:hover:bg-zinc-800 active:bg-slate-200 dark:active:bg-zinc-700'
+                    ? 'text-voco-on-accent/85 hover:text-voco-on-accent hover:bg-voco-on-accent/20'
+                    : 'text-voco-muted hover:text-voco-primary hover:bg-voco-surface active:bg-voco-hover'
                 }`}
                 title={`Manage "${sec.name}"`}
                 aria-label={`Manage "${sec.name}"`}
@@ -711,7 +682,7 @@ export const WordList: React.FC<WordListProps> = ({
         <button
           type="button"
           onClick={handleOpenCreateSection}
-          className="shrink-0 inline-flex items-center space-x-1 px-2.5 py-1.5 rounded-full text-xs font-semibold bg-indigo-50/70 dark:bg-[#6554F5]/10 text-[#6554F5] dark:text-[#8875F5] border border-dashed border-indigo-200 dark:border-[#6554F5]/30 hover:bg-indigo-100/70 dark:hover:bg-[#6554F5]/20 transition-colors"
+          className="shrink-0 min-h-[44px] inline-flex items-center space-x-1 px-3 py-2 rounded-pill text-xs font-semibold bg-voco-accent-soft text-voco-accent border border-dashed border-voco-accent-border hover:bg-voco-hover transition-colors cursor-pointer"
           title="Create a new word section"
         >
           <Plus className="w-3.5 h-3.5" />
@@ -722,14 +693,14 @@ export const WordList: React.FC<WordListProps> = ({
       {/* Section header with count and Three-Dot Menu */}
       <div className="flex items-center justify-between px-1">
         <div className="flex items-center space-x-2">
-          <h2 className="text-sm font-bold text-slate-900 dark:text-zinc-100 tracking-tight">
+          <h2 className="text-sm font-bold text-voco-primary tracking-tight">
             {activeSection.name}
-            <span className="ml-2 text-xs font-semibold text-slate-400 dark:text-zinc-400 bg-slate-100 dark:bg-zinc-900 border border-slate-200/60 dark:border-zinc-800 px-2 py-0.5 rounded-full">
+            <span className="ml-2 text-xs font-semibold text-voco-muted bg-voco-surface border border-voco-subtle px-2 py-0.5 rounded-pill">
               {sectionWords.length}
             </span>
           </h2>
           {filteredWords.length !== sectionWords.length && (
-            <span className="text-[10px] text-slate-400 dark:text-zinc-400 font-medium">
+            <span className="text-[10px] text-voco-muted font-medium">
               Showing {filteredWords.length} of {sectionWords.length}
             </span>
           )}
@@ -745,12 +716,7 @@ export const WordList: React.FC<WordListProps> = ({
               openSectionActionSheet(activeSection);
             }
           }}
-          className="w-8 h-8 min-w-[36px] min-h-[36px] flex items-center justify-center rounded-xl border border-slate-200/90 dark:border-[#30333E] bg-white dark:bg-[#222530] text-slate-500 dark:text-[#A5A8B5] hover:text-slate-800 dark:hover:text-[#F1F1F5] hover:bg-slate-50 dark:hover:bg-[#2A2E3C] transition-colors shadow-xs cursor-pointer"
-          style={{
-            backgroundColor: 'var(--voco-bg-card, #FFFFFF)',
-            borderColor: 'var(--voco-border, #CBD5E1)',
-            color: 'var(--voco-text-secondary, #334155)',
-          }}
+          className="min-w-[44px] min-h-[44px] flex items-center justify-center rounded-control border border-voco-border bg-voco-card text-voco-secondary hover:text-voco-primary hover:bg-voco-hover transition-colors shadow-xs cursor-pointer"
           title={activeSection.id === ALL_WORDS_SECTION_ID ? 'All Words options' : `Manage "${activeSection.name}"`}
           aria-label={activeSection.id === ALL_WORDS_SECTION_ID ? 'All Words options' : `Manage "${activeSection.name}"`}
         >
@@ -760,13 +726,13 @@ export const WordList: React.FC<WordListProps> = ({
 
       {/* Search bar */}
       <div className="relative">
-        <Search className="absolute left-3.5 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-400 dark:text-zinc-400 pointer-events-none" />
+        <Search className="absolute left-3.5 top-1/2 -translate-y-1/2 w-4 h-4 text-voco-muted pointer-events-none" />
         <input
           type="text"
           value={searchQuery}
           onChange={(e) => setSearchQuery(e.target.value)}
           placeholder={`Search ${activeSection.name}...`}
-          className="w-full pl-10 pr-4 py-2.5 text-sm rounded-xl border border-slate-300 dark:border-[#3E4452] bg-white dark:bg-[#1B1D25] hover:border-slate-400 dark:hover:border-[#4F5568] focus:bg-white focus:dark:bg-[#1B1D25] focus:outline-none focus:ring-2 focus:ring-[#8875F5]/30 focus:border-[#8875F5] dark:focus:border-[#8875F5] transition-all text-slate-800 dark:text-[#F1F1F5] placeholder:text-slate-400 dark:placeholder:text-[#6B6E80] shadow-xs"
+          className="w-full min-h-[44px] pl-10 pr-11 py-2.5 text-sm rounded-control border border-voco-border bg-voco-card hover:border-voco-border-strong focus:outline-none focus:ring-2 focus:ring-voco-accent-ring focus:border-voco-accent transition-all text-voco-primary placeholder:text-voco-muted shadow-xs"
           autoComplete="off"
           spellCheck="false"
         />
@@ -774,25 +740,25 @@ export const WordList: React.FC<WordListProps> = ({
           <button
             type="button"
             onClick={() => setSearchQuery('')}
-            className="absolute right-3 top-1/2 -translate-y-1/2 p-0.5 text-slate-400 dark:text-zinc-400 hover:text-slate-600 dark:hover:text-zinc-200 transition-colors"
+            className="absolute right-0.5 top-1/2 -translate-y-1/2 min-w-[44px] min-h-[44px] flex items-center justify-center text-voco-muted hover:text-voco-primary transition-colors cursor-pointer"
             aria-label="Clear search"
           >
-            <X className="w-3.5 h-3.5" />
+            <X className="w-4 h-4" />
           </button>
         )}
       </div>
 
       {/* No search results */}
       {filteredWords.length === 0 && searchQuery.trim() && (
-        <div className="bg-white dark:bg-[#1B1D25] rounded-2xl shadow-card border border-slate-300 dark:border-[#3E4452] p-8 text-center transition-colors">
-          <Search className="w-8 h-8 text-slate-300 dark:text-zinc-500 mx-auto mb-2" />
-          <p className="text-sm text-slate-500 dark:text-zinc-400 font-medium">
+        <div className="bg-voco-card rounded-card shadow-card border border-voco-border p-8 text-center transition-colors">
+          <Search className="w-8 h-8 text-voco-muted mx-auto mb-2" />
+          <p className="text-sm text-voco-secondary font-medium">
             No words matching &ldquo;{searchQuery}&rdquo;
           </p>
           <button
             type="button"
             onClick={() => setSearchQuery('')}
-            className="mt-2 text-xs text-[#6554F5] dark:text-[#6554F5] hover:underline font-semibold"
+            className="mt-2 min-h-[44px] px-3 text-xs text-voco-accent hover:underline font-semibold cursor-pointer"
           >
             Clear search
           </button>
@@ -801,12 +767,12 @@ export const WordList: React.FC<WordListProps> = ({
 
       {/* Empty section state */}
       {filteredWords.length === 0 && !searchQuery.trim() && (
-        <div className="bg-white dark:bg-[#1B1D25] rounded-2xl shadow-card border border-slate-300 dark:border-[#3E4452] p-8 text-center transition-colors">
-          <FolderPlus className="w-8 h-8 text-slate-300 dark:text-zinc-500 mx-auto mb-2" />
-          <h3 className="text-sm font-bold text-slate-800 dark:text-zinc-100 mb-1">
+        <div className="bg-voco-card rounded-card shadow-card border border-voco-border p-8 text-center transition-colors">
+          <FolderPlus className="w-8 h-8 text-voco-muted mx-auto mb-2" />
+          <h3 className="text-sm font-bold text-voco-primary mb-1">
             No words in &ldquo;{activeSection.name}&rdquo;
           </h3>
-          <p className="text-xs text-slate-400 dark:text-zinc-400 max-w-xs mx-auto leading-relaxed">
+          <p className="text-xs text-voco-muted max-w-xs mx-auto leading-relaxed">
             Add words from the Add Words tab or select words from &ldquo;All Words&rdquo; to add them to this section.
           </p>
         </div>
@@ -818,9 +784,14 @@ export const WordList: React.FC<WordListProps> = ({
           <button
             type="button"
             onClick={onPracticeAll}
-            className="w-full py-2.5 px-4 bg-gradient-to-r from-[#6554F5] to-[#7B68EE] hover:from-[#5443E8] hover:to-[#6A57DC] active:from-[#4736D7] active:to-[#5946CB] text-white rounded-xl sm:rounded-2xl font-bold text-xs sm:text-sm shadow-md shadow-indigo-500/20 hover:shadow-indigo-500/30 transition-all flex items-center justify-center space-x-2 border border-indigo-400/30"
+            data-testid="practice-section-btn"
+            className="w-full min-h-[44px] py-2.5 px-4 bg-voco-accent hover:bg-voco-accent-hover text-voco-on-accent rounded-card font-bold text-xs sm:text-sm shadow-elevated transition-all flex items-center justify-center space-x-2 border border-voco-accent-border cursor-pointer"
+            style={{
+              backgroundImage:
+                'linear-gradient(to right, var(--voco-accent), var(--voco-accent-hover))',
+            }}
           >
-            <Sparkles className="w-4 h-4 text-amber-300 animate-pulse" />
+            <Sparkles className="w-4 h-4 text-voco-on-accent/90 animate-pulse" />
             <span>
               Practice {activeSectionId === ALL_WORDS_SECTION_ID ? 'All Words' : activeSection.name} ({sectionWords.length})
             </span>
@@ -830,7 +801,7 @@ export const WordList: React.FC<WordListProps> = ({
               <button
                 type="button"
                 disabled={true}
-                className="w-full py-2.5 px-4 bg-slate-100 dark:bg-[#1A1C24] border border-slate-300 dark:border-[#3E4452] text-slate-500 dark:text-[#A5A8B5] rounded-xl sm:rounded-2xl font-bold text-xs sm:text-sm cursor-not-allowed opacity-80 flex items-center justify-center space-x-2"
+                className="w-full min-h-[44px] py-2.5 px-4 bg-voco-surface border border-voco-border text-voco-secondary rounded-card font-bold text-xs sm:text-sm cursor-not-allowed opacity-80 flex items-center justify-center space-x-2"
               >
                 <Clock className="w-3.5 h-3.5" />
                 <span>
@@ -846,7 +817,7 @@ export const WordList: React.FC<WordListProps> = ({
               <button
                 type="button"
                 onClick={onCreateStory}
-                className="w-full py-2.5 px-4 bg-white dark:bg-[#1B1D25] border-2 border-[#6554F5]/50 dark:border-[#8875F5]/40 hover:border-[#6554F5] dark:hover:border-[#8875F5] hover:bg-indigo-50/50 dark:hover:bg-[#252834] text-[#6554F5] dark:text-[#8875F5] rounded-xl sm:rounded-2xl font-bold text-xs sm:text-sm transition-all flex items-center justify-center space-x-2"
+                className="w-full min-h-[44px] py-2.5 px-4 bg-voco-card border-2 border-voco-accent-border hover:border-voco-accent hover:bg-voco-hover text-voco-accent rounded-card font-bold text-xs sm:text-sm transition-all flex items-center justify-center space-x-2 cursor-pointer"
               >
                 <span>📖</span>
                 <span>Create Story</span>
@@ -857,7 +828,13 @@ export const WordList: React.FC<WordListProps> = ({
       )}
 
       {/* Word cards */}
-      <div className="grid gap-3">
+      <div
+        className={
+          isEditorial
+            ? 'bg-voco-card border-y border-voco-border divide-y divide-voco-border'
+            : 'grid gap-3'
+        }
+      >
         {filteredWords.map((item, index) => {
           const dateStr = new Date(item.dateAdded).toLocaleDateString(undefined, {
             month: 'short',
@@ -878,20 +855,30 @@ export const WordList: React.FC<WordListProps> = ({
                   toggleSelect(item.id);
                 }
               }}
-              className={`bg-white dark:bg-[#1B1D25] border rounded-2xl p-4 sm:p-5 transition-all shadow-card hover:shadow-card-hover animate-fade-in-up relative ${
-                isSelectionActive ? 'cursor-pointer' : ''
-              } ${
-                isSelected
-                  ? 'border-[#8875F5] dark:border-[#8875F5] ring-2 ring-[#8875F5]/30 shadow-md'
-                  : isHighlighted
-                    ? 'border-indigo-400 dark:border-[#8875F5] ring-2 ring-indigo-200 dark:ring-[#8875F5]/25 shadow-md'
-                    : 'border-slate-300 dark:border-[#3E4452] hover:border-slate-400 dark:hover:border-[#4F5568]'
-              }`}
+              className={
+                isEditorial
+                  ? `py-4 px-3 sm:px-4 transition-colors animate-fade-in-up relative ${
+                      isSelectionActive ? 'cursor-pointer' : ''
+                    } ${
+                      isSelected || isHighlighted
+                        ? 'bg-voco-accent-soft border-l-4 border-l-voco-accent'
+                        : ''
+                    }`
+                  : `bg-voco-card border rounded-card p-voco-card transition-all shadow-card animate-fade-in-up relative ${
+                      isSelectionActive ? 'cursor-pointer' : ''
+                    } ${
+                      isSelected
+                        ? 'border-voco-accent ring-2 ring-voco-accent-ring shadow-elevated'
+                        : isHighlighted
+                          ? 'border-voco-accent ring-2 ring-voco-accent-ring shadow-elevated'
+                          : 'border-voco-border hover:border-voco-border-strong'
+                    }`
+              }
               style={{ animationDelay: `${Math.min(index * 30, 300)}ms` }}
             >
               {/* Top row: Checkbox + Word + Single Speaker + Badges + Actions */}
-              <div className="flex items-start justify-between gap-3">
-                <div className="flex items-center flex-wrap gap-2 min-w-0">
+              <div className="flex items-start justify-between gap-2">
+                <div className="flex items-center flex-wrap gap-1.5 min-w-0">
                   {/* Select Checkbox Indicator */}
                   {isSelectionActive && (
                     <button
@@ -900,19 +887,23 @@ export const WordList: React.FC<WordListProps> = ({
                         e.stopPropagation();
                         toggleSelect(item.id);
                       }}
-                      className="p-0.5 text-slate-400 hover:text-[#6554F5] transition-colors shrink-0"
+                      className="min-w-[44px] min-h-[44px] -my-2 -ml-2 flex items-center justify-center text-voco-muted hover:text-voco-accent transition-colors shrink-0 cursor-pointer"
                       aria-label={isSelected ? `Deselect ${item.word}` : `Select ${item.word}`}
                     >
                       {isSelected ? (
-                        <CheckCircle2 className="w-4 h-4 text-[#6554F5] fill-indigo-100 dark:fill-[#6554F5]/20" />
+                        <CheckCircle2 className="w-4 h-4 text-voco-accent fill-voco-accent-soft" />
                       ) : (
-                        <div className="w-4 h-4 rounded-full border-2 border-slate-300 dark:border-zinc-700 hover:border-[#6554F5] transition-colors" />
+                        <div className="w-4 h-4 rounded-pill border-2 border-voco-border hover:border-voco-accent transition-colors" />
                       )}
                     </button>
                   )}
 
                   {/* Word Title */}
-                  <h3 className="text-lg font-bold text-slate-900 dark:text-zinc-100 capitalize tracking-tight leading-tight">
+                  <h3
+                    className={`font-display font-bold text-voco-primary capitalize tracking-tight leading-tight ${
+                      isEditorial ? 'text-xl' : isPlayful ? 'text-[19px]' : 'text-lg'
+                    }`}
+                  >
                     {item.word.replace(/\*+/g, '')}
                   </h3>
 
@@ -924,29 +915,37 @@ export const WordList: React.FC<WordListProps> = ({
                         e.stopPropagation();
                         handleSpeak(item);
                       }}
-                      className={`p-1 rounded-full transition-all ${
+                      className={`min-w-[44px] min-h-[44px] -my-2 -mx-1 flex items-center justify-center rounded-pill transition-all cursor-pointer ${
                         speakingId === item.id
-                          ? 'text-[#6554F5] bg-indigo-50 dark:bg-[#6554F5]/15 animate-pulse'
-                          : 'text-slate-400 dark:text-zinc-500 hover:text-[#6554F5] dark:hover:text-[#6554F5] hover:bg-indigo-50 dark:hover:bg-zinc-900'
+                          ? 'text-voco-accent bg-voco-accent-soft animate-pulse'
+                          : 'text-voco-muted hover:text-voco-accent hover:bg-voco-accent-soft'
                       }`}
                       title={speakingId === item.id ? 'Speaking…' : `Pronounce "${item.word}"`}
                       aria-label={`Pronounce ${item.word}`}
                     >
-                      <Volume2 className="w-4 h-4" />
+                      <Volume2 className={isPlayful ? 'w-[18px] h-[18px]' : 'w-4 h-4'} />
                     </button>
                   )}
 
-                  <span className="inline-flex items-center text-[10px] text-slate-400 dark:text-zinc-400 font-medium">
+                  <span className="inline-flex items-center text-[10px] text-voco-muted font-medium">
                     <Calendar className="w-3 h-3 mr-0.5" />
                     {dateStr}
                   </span>
                   {item.isCustomMeaning && (
-                    <span className="text-[9px] font-bold bg-indigo-50 dark:bg-[#6554F5]/15 text-[#6554F5] px-1.5 py-0.5 rounded-md border border-indigo-100 dark:border-[#6554F5]/30">
+                    <span
+                      className={`text-[9px] font-bold bg-voco-accent-soft text-voco-accent px-1.5 py-0.5 border border-voco-accent-border ${
+                        isPlayful ? 'rounded-pill' : 'rounded-control'
+                      }`}
+                    >
                       MY MEANING
                     </span>
                   )}
                   {isHighlighted && (
-                    <span className="text-[9px] font-bold bg-emerald-50 dark:bg-emerald-950/50 text-emerald-600 dark:text-[#28C995] px-1.5 py-0.5 rounded-md border border-emerald-200 dark:border-[#28C995]/40 animate-pulse">
+                    <span
+                      className={`text-[9px] font-bold bg-voco-success-soft text-voco-success px-1.5 py-0.5 border border-voco-success/30 animate-pulse ${
+                        isPlayful ? 'rounded-pill' : 'rounded-control'
+                      }`}
+                    >
                       JUST ADDED
                     </span>
                   )}
@@ -955,7 +954,9 @@ export const WordList: React.FC<WordListProps> = ({
                   {itemSections.map((sec) => (
                     <span
                       key={sec.id}
-                      className="text-[9px] font-bold bg-indigo-50 dark:bg-[#6554F5]/15 text-[#6554F5] dark:text-[#8875F5] px-1.5 py-0.5 rounded-md border border-indigo-100 dark:border-[#6554F5]/30"
+                      className={`text-[9px] font-bold bg-voco-accent-soft text-voco-accent px-1.5 py-0.5 border border-voco-accent-border ${
+                        isPlayful ? 'rounded-pill' : 'rounded-control'
+                      }`}
                     >
                       {sec.name}
                     </span>
@@ -964,55 +965,59 @@ export const WordList: React.FC<WordListProps> = ({
 
                 {/* Action buttons: Practice, Manage Sections, Edit, Delete */}
                 <div
-                  className="flex items-center space-x-1 shrink-0"
+                  className="flex items-center shrink-0"
                   onClick={(e) => e.stopPropagation()}
                 >
                   <button
                     type="button"
                     onClick={() => onOpenQuiz(item)}
-                    className="inline-flex items-center px-2.5 py-1.5 bg-indigo-50 dark:bg-[#6554F5]/15 hover:bg-[#6554F5] dark:hover:bg-[#6554F5] text-[#6554F5] dark:text-[#8172F8] hover:text-white dark:hover:text-white border border-indigo-100 dark:border-[#6554F5]/30 rounded-lg text-[11px] font-semibold transition-all"
+                    className="min-h-[44px] -my-2 mr-0.5 inline-flex items-center px-2.5 py-1.5 bg-voco-accent-soft hover:bg-voco-accent text-voco-accent hover:text-voco-on-accent border border-voco-accent-border rounded-control text-[11px] font-semibold transition-all cursor-pointer"
                     title={`Practice quiz for ${item.word}`}
                   >
-                    <HelpCircle className="w-3.5 h-3.5 mr-1" />
+                    <HelpCircle className={`${isPlayful ? 'w-4 h-4' : 'w-3.5 h-3.5'} mr-1`} />
                     Practice
                   </button>
 
                   <button
                     type="button"
                     onClick={() => handleOpenManageSections(item)}
-                    className="p-1.5 text-slate-400 dark:text-zinc-400 hover:text-indigo-600 dark:hover:text-[#6554F5] hover:bg-indigo-50 dark:hover:bg-zinc-900 border border-transparent hover:border-slate-200 dark:hover:border-zinc-800 rounded-lg transition-colors"
+                    className="min-w-[44px] min-h-[44px] -my-2 -mx-1 flex items-center justify-center text-voco-muted hover:text-voco-accent hover:bg-voco-accent-soft border border-transparent hover:border-voco-border rounded-control transition-colors cursor-pointer"
                     title={`Manage sections for "${item.word}"`}
                     aria-label={`Manage sections for "${item.word}"`}
                   >
-                    <Tag className="w-3.5 h-3.5" />
+                    <Tag className={isPlayful ? 'w-4 h-4' : 'w-3.5 h-3.5'} />
                   </button>
 
                   <button
                     type="button"
                     onClick={() => setEditingWord(item)}
-                    className="p-1.5 text-slate-400 dark:text-zinc-400 hover:text-indigo-600 dark:hover:text-[#6554F5] hover:bg-indigo-50 dark:hover:bg-zinc-900 border border-transparent hover:border-slate-200 dark:hover:border-zinc-800 rounded-lg transition-colors"
+                    className="min-w-[44px] min-h-[44px] -my-2 -mx-1 flex items-center justify-center text-voco-muted hover:text-voco-accent hover:bg-voco-accent-soft border border-transparent hover:border-voco-border rounded-control transition-colors cursor-pointer"
                     title={`Edit ${item.word}`}
                     aria-label={`Edit ${item.word}`}
                   >
-                    <Edit3 className="w-3.5 h-3.5" />
+                    <Edit3 className={isPlayful ? 'w-4 h-4' : 'w-3.5 h-3.5'} />
                   </button>
 
                   <button
                     type="button"
                     onClick={() => handleDeleteClick(item)}
                     disabled={deletingId === item.id}
-                    className="p-1.5 text-slate-400 dark:text-zinc-400 hover:text-rose-600 dark:hover:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/40 border border-transparent hover:border-rose-200 dark:hover:border-rose-900/40 rounded-lg transition-colors disabled:opacity-40"
+                    className="min-w-[44px] min-h-[44px] -my-2 -mx-1 flex items-center justify-center text-voco-muted hover:text-voco-danger hover:bg-voco-danger-soft border border-transparent hover:border-voco-danger/30 rounded-control transition-colors disabled:opacity-40 cursor-pointer"
                     title={`Delete ${item.word}`}
                     aria-label={`Delete ${item.word}`}
                   >
-                    <Trash2 className="w-3.5 h-3.5" />
+                    <Trash2 className={isPlayful ? 'w-4 h-4' : 'w-3.5 h-3.5'} />
                   </button>
                 </div>
               </div>
 
               {/* ━━ Bilingual Meanings & Example container (Vertical Stack) ━━ */}
               <div
-                className="mt-3 bg-slate-50/80 dark:bg-[#15171E] rounded-xl p-3.5 sm:p-4 border border-slate-200 dark:border-[#3E4452] space-y-3"
+                className={
+                  isEditorial
+                    ? 'mt-3 border-l-2 border-voco-accent pl-3 py-0.5 space-y-2.5'
+                    : 'mt-3 bg-voco-surface rounded-control p-3.5 sm:p-4 border border-voco-border space-y-3'
+                }
                 onClick={(e) => {
                   if (isSelectionActive) e.stopPropagation();
                 }}
@@ -1020,14 +1025,14 @@ export const WordList: React.FC<WordListProps> = ({
                 {/* 1. English Meaning with Selective Bold Keyword Emphasis */}
                 <div>
                   <div className="flex items-center justify-between gap-2 mb-1.5">
-                    <span className="text-[10px] font-bold text-slate-500 dark:text-[#A5A8B5] tracking-wider uppercase">
+                    <span className="text-[10px] font-bold text-voco-secondary tracking-wider uppercase">
                       MEANING (ENGLISH)
                     </span>
                     <button
                       type="button"
                       onClick={() => onRefreshWord(item)}
                       disabled={isRefreshing || refreshingWordId !== null}
-                      className="inline-flex items-center space-x-1 text-[10px] font-semibold text-[#8875F5] dark:text-[#8875F5] hover:text-indigo-700 dark:hover:text-white bg-white dark:bg-[#2A2E3C] hover:bg-indigo-50 dark:hover:bg-[#3E4452] border border-slate-300 dark:border-[#3E4452] px-2 py-1 rounded-lg transition-all disabled:opacity-50 disabled:cursor-not-allowed"
+                      className="min-h-[44px] -my-2 -mr-1 inline-flex items-center space-x-1 text-[10px] font-semibold text-voco-accent hover:text-voco-primary bg-voco-card hover:bg-voco-hover border border-voco-border px-2.5 py-1 rounded-control transition-all disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer"
                       title="Generate fresh English & Hindi definitions"
                     >
                       <RotateCw
@@ -1036,31 +1041,31 @@ export const WordList: React.FC<WordListProps> = ({
                       <span>{isRefreshing ? 'Refreshing...' : 'Refresh'}</span>
                     </button>
                   </div>
-                  <p className="text-sm text-slate-700 dark:text-[#F1F1F5] leading-relaxed">
+                  <p className="text-sm text-voco-primary leading-relaxed">
                     <FormattedMeaning text={item.meaning} />
                   </p>
                 </div>
 
                 {/* 2. Hindi Meaning (Vertically below English meaning) */}
                 {item.hindiMeaning ? (
-                  <div className="pt-2.5 border-t border-slate-200 dark:border-[#2E3341]">
-                    <span className="text-[10px] font-bold text-slate-500 dark:text-[#A5A8B5] tracking-wider uppercase block mb-1">
+                  <div className="pt-2.5 border-t border-voco-subtle">
+                    <span className="text-[10px] font-bold text-voco-secondary tracking-wider uppercase block mb-1">
                       अर्थ (HINDI)
                     </span>
-                    <p className="text-sm text-slate-700 dark:text-[#F1F1F5] leading-relaxed font-normal">
+                    <p lang="hi" className="text-sm font-hindi text-voco-primary leading-relaxed font-normal">
                       <FormattedMeaning text={item.hindiMeaning} />
                     </p>
                   </div>
                 ) : (
-                  <div className="pt-2 border-t border-slate-200 dark:border-[#2E3341] flex items-center justify-between">
-                    <span className="text-[10px] font-medium text-slate-400 dark:text-[#6B6E80] italic">
+                  <div className="pt-2 border-t border-voco-subtle flex items-center justify-between">
+                    <span className="text-[10px] font-medium text-voco-muted italic">
                       No Hindi translation yet
                     </span>
                     <button
                       type="button"
                       onClick={() => onRefreshWord(item)}
                       disabled={isRefreshing}
-                      className="text-[10px] font-semibold text-[#8875F5] hover:underline"
+                      className="min-h-[44px] -my-2 px-2 text-[10px] font-semibold text-voco-accent hover:underline cursor-pointer"
                     >
                       Generate Hindi
                     </button>
@@ -1068,11 +1073,11 @@ export const WordList: React.FC<WordListProps> = ({
                 )}
 
                 {/* 3. English Example (Strictly English only, in normal italic text) */}
-                <div className="pt-2.5 border-t border-slate-200 dark:border-[#2E3341]">
-                  <span className="text-[10px] font-bold text-slate-500 dark:text-[#A5A8B5] tracking-wider uppercase block mb-1">
+                <div className="pt-2.5 border-t border-voco-subtle">
+                  <span className="text-[10px] font-bold text-voco-secondary tracking-wider uppercase block mb-1">
                     EXAMPLE
                   </span>
-                  <p className="text-sm text-slate-500 dark:text-[#A5A8B5] italic leading-relaxed">
+                  <p className="text-sm text-voco-secondary italic leading-relaxed">
                     &ldquo;<FormattedMeaning text={item.example} />&rdquo;
                   </p>
                 </div>
@@ -1080,9 +1085,9 @@ export const WordList: React.FC<WordListProps> = ({
 
               {/* Refresh error */}
               {hasError && (
-                <div className="mt-3 p-2.5 bg-rose-50 dark:bg-rose-950/40 border border-rose-200 dark:border-rose-800/80 rounded-xl text-rose-700 dark:text-rose-300 text-xs flex items-start justify-between gap-2">
+                <div className="mt-3 p-2.5 bg-voco-danger-soft border border-voco-danger/30 rounded-control text-voco-danger text-xs flex items-start justify-between gap-2">
                   <div className="flex items-start space-x-2">
-                    <AlertCircle className="w-3.5 h-3.5 text-rose-500 shrink-0 mt-0.5" />
+                    <AlertCircle className="w-3.5 h-3.5 text-voco-danger shrink-0 mt-0.5" />
                     <div>
                       <span className="font-semibold">Refresh failed: </span>
                       <span>{refreshError.message}</span>
@@ -1091,8 +1096,9 @@ export const WordList: React.FC<WordListProps> = ({
                   <button
                     type="button"
                     onClick={() => onClearRefreshError(item.id)}
-                    className="text-rose-400 hover:text-rose-700 dark:text-rose-400 dark:hover:text-rose-200 p-0.5 rounded shrink-0"
+                    className="min-w-[44px] min-h-[44px] -my-2 -mr-2 flex items-center justify-center text-voco-danger/80 hover:text-voco-danger rounded-control shrink-0 cursor-pointer"
                     title="Dismiss"
+                    aria-label="Dismiss refresh error"
                   >
                     <X className="w-3.5 h-3.5" />
                   </button>
@@ -1113,641 +1119,498 @@ export const WordList: React.FC<WordListProps> = ({
       )}
 
       {/* Create Section Modal */}
-      {showCreateSectionModal &&
-        createPortal(
-          <div
-            role="dialog"
-            aria-modal="true"
-            className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-4 transition-colors overflow-hidden"
-          >
-            <div className="bg-white dark:bg-[#1B1D25] w-full max-w-sm rounded-2xl shadow-elevated border border-slate-200/90 dark:border-[#30333E] p-6 relative transition-colors animate-fade-in-up">
-              <h3 className="text-base font-bold text-slate-900 dark:text-zinc-100 mb-1.5">
-                New Section
-              </h3>
-              <p className="text-xs text-slate-500 dark:text-zinc-400 mb-4">
-                Organize your vocabulary into custom groups (e.g., Exam Words, Office, Daily Chat).
-              </p>
+      <BottomSheet
+        isOpen={showCreateSectionModal}
+        onClose={() => {
+          setShowCreateSectionModal(false);
+          setSectionError(null);
+        }}
+        variant="dialog"
+        dialogCenteredMobile
+        maxWidthClass="max-w-sm"
+        title="New Section"
+        subtitle="Organize your vocabulary into custom groups (e.g., Exam Words, Office, Daily Chat)."
+        ariaLabel="New Section"
+      >
+        <form onSubmit={handleCreateSectionSubmit} className="space-y-4">
+          <div>
+            <input
+              type="text"
+              value={newSectionName}
+              onChange={(e) => {
+                setNewSectionName(e.target.value);
+                setSectionError(null);
+              }}
+              placeholder="Section name (max 30 chars)"
+              maxLength={30}
+              autoFocus
+              className="w-full min-h-[44px] px-3.5 py-2.5 text-sm rounded-control border border-voco-border bg-voco-surface text-voco-primary placeholder:text-voco-muted focus:outline-none focus:ring-2 focus:ring-voco-accent-ring focus:border-voco-accent"
+            />
+            {sectionError && (
+              <p className="text-xs text-voco-danger font-semibold mt-1.5">{sectionError}</p>
+            )}
+          </div>
 
-              <form onSubmit={handleCreateSectionSubmit} className="space-y-4">
-                <div>
-                  <input
-                    type="text"
-                    value={newSectionName}
-                    onChange={(e) => {
-                      setNewSectionName(e.target.value);
-                      setSectionError(null);
-                    }}
-                    placeholder="Section name (max 30 chars)"
-                    maxLength={30}
-                    autoFocus
-                    className="w-full px-3.5 py-2.5 text-sm rounded-xl border border-slate-300 dark:border-[#3E4452] bg-white dark:bg-[#121318] text-slate-800 dark:text-zinc-100 focus:outline-none focus:ring-2 focus:ring-[#8875F5]/30 focus:border-[#8875F5]"
-                  />
-                  {sectionError && (
-                    <p className="text-xs text-rose-500 font-semibold mt-1.5">{sectionError}</p>
-                  )}
-                </div>
-
-                <div className="flex gap-2.5">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setShowCreateSectionModal(false);
-                      setSectionError(null);
-                    }}
-                    className="flex-1 py-2.5 px-4 border border-slate-200 dark:border-zinc-800 hover:bg-slate-50 dark:hover:bg-zinc-900 text-slate-700 dark:text-zinc-300 text-xs font-semibold rounded-xl transition-all"
-                  >
-                    Cancel
-                  </button>
-                  <button
-                    type="submit"
-                    className="flex-1 py-2.5 px-4 bg-[#6554F5] hover:bg-[#5443E8] text-white text-xs font-semibold rounded-xl transition-all shadow-xs"
-                  >
-                    Create
-                  </button>
-                </div>
-              </form>
-            </div>
-          </div>,
-          document.body
-        )}
+          <div className="flex gap-2.5">
+            <button
+              type="button"
+              onClick={() => {
+                setShowCreateSectionModal(false);
+                setSectionError(null);
+              }}
+              className="flex-1 min-h-[44px] py-2.5 px-4 border border-voco-border hover:bg-voco-hover text-voco-secondary text-xs font-semibold rounded-control transition-all cursor-pointer"
+            >
+              Cancel
+            </button>
+            <button
+              type="submit"
+              className="flex-1 min-h-[44px] py-2.5 px-4 bg-voco-accent hover:bg-voco-accent-hover text-voco-on-accent text-xs font-semibold rounded-control transition-all shadow-xs cursor-pointer"
+            >
+              Create
+            </button>
+          </div>
+        </form>
+      </BottomSheet>
 
       {/* ━━ Section Actions / Info Bottom Sheet ━━ */}
-      {actionSheetSection &&
-        createPortal(
-          <div
-            role="dialog"
-            aria-modal="true"
-            className="fixed inset-0 z-50 flex items-end justify-center transition-colors overflow-hidden"
-          >
-            {/* Backdrop */}
-            <div
-              className="absolute inset-0 bg-black/60 backdrop-blur-xs transition-opacity"
-              onClick={closeActionSheet}
-            />
-
-            {/* Bottom Sheet Container */}
-            <div
-              className="relative w-full max-w-lg rounded-t-3xl shadow-elevated p-5 pb-8 z-10 transition-transform animate-slide-up max-h-[85vh] overflow-y-auto border-t border-x"
-              style={{
-                backgroundColor: 'var(--voco-bg-card, #FFFFFF)',
-                borderColor: 'var(--voco-border, #CBD5E1)',
-              }}
-              onClick={(e) => e.stopPropagation()}
+      <BottomSheet
+        isOpen={Boolean(actionSheetSection)}
+        onClose={closeActionSheet}
+        variant="sheet"
+        maxWidthClass="max-w-lg"
+        ariaLabel={
+          actionSheetSection
+            ? sheetMode === 'all_words_info'
+              ? 'All Words options'
+              : `Manage "${actionSheetSection.name}"`
+            : 'Section options'
+        }
+        headerIcon={
+          actionSheetSection && sheetMode !== 'options' && sheetMode !== 'all_words_info' ? (
+            <button
+              type="button"
+              onClick={() =>
+                setSheetMode(sheetMode === 'merge_confirm' ? 'merge_select_target' : 'options')
+              }
+              className="min-w-[44px] min-h-[44px] -ml-2 rounded-pill flex items-center justify-center text-voco-muted hover:text-voco-primary hover:bg-voco-hover cursor-pointer"
+              aria-label="Back"
             >
-              {/* Drag Handle Bar */}
-              <div className="w-10 h-1 rounded-full bg-slate-300 dark:bg-zinc-700 mx-auto mb-4 shrink-0" />
-
-              {/* ── MODE: OPTIONS ── */}
-              {sheetMode === 'options' && (
-                <div>
-                  <div className="flex items-center justify-between pb-3.5 mb-3 border-b border-slate-100 dark:border-zinc-800">
-                    <div className="min-w-0 pr-3">
-                      <div className="flex items-center space-x-2">
-                        <h3
-                          className="text-base font-bold truncate"
-                          style={{ color: 'var(--voco-text-primary, #0F172A)' }}
-                        >
-                          {actionSheetSection.name}
-                        </h3>
-                        <span className="shrink-0 text-[11px] font-semibold px-2 py-0.5 rounded-full bg-slate-100 dark:bg-zinc-800 text-slate-500 dark:text-zinc-400">
-                          {sectionWordCounts[actionSheetSection.id] || 0}{' '}
-                          {(sectionWordCounts[actionSheetSection.id] || 0) === 1 ? 'word' : 'words'}
+              <ArrowLeft className="w-5 h-5" />
+            </button>
+          ) : undefined
+        }
+        title={
+          actionSheetSection
+            ? sheetMode === 'options'
+              ? (
+                <span className="inline-flex items-center space-x-2 max-w-full">
+                  <span className="truncate">{actionSheetSection.name}</span>
+                  <span className="shrink-0 text-[11px] font-semibold px-2 py-0.5 rounded-pill bg-voco-surface text-voco-secondary">
+                    {sectionWordCounts[actionSheetSection.id] || 0}{' '}
+                    {(sectionWordCounts[actionSheetSection.id] || 0) === 1 ? 'word' : 'words'}
+                  </span>
+                </span>
+              )
+              : sheetMode === 'merge_select_target'
+                ? `Merge "${actionSheetSection.name}"`
+                : sheetMode === 'merge_confirm'
+                  ? 'Confirm Merge'
+                  : sheetMode === 'rename'
+                    ? 'Rename Section'
+                    : sheetMode === 'delete'
+                      ? <span className="text-voco-danger">Delete Section?</span>
+                      : (
+                        <span className="inline-flex items-center space-x-2 max-w-full">
+                          <span className="truncate">All Words</span>
+                          <span className="shrink-0 text-[11px] font-semibold px-2 py-0.5 rounded-pill bg-voco-surface text-voco-secondary">
+                            {words.length} words
+                          </span>
                         </span>
+                      )
+            : undefined
+        }
+        subtitle={
+          actionSheetSection
+            ? sheetMode === 'options'
+              ? 'Section settings & actions'
+              : sheetMode === 'merge_select_target'
+                ? 'Select the target section to receive these words'
+                : sheetMode === 'all_words_info'
+                  ? 'Default vocabulary collection'
+                  : undefined
+            : undefined
+        }
+      >
+        {actionSheetSection && (
+          <>
+            {/* ── MODE: OPTIONS ── */}
+            {sheetMode === 'options' && (
+              <div className="space-y-1 pt-1">
+                {/* Merge Action */}
+                {(() => {
+                  const otherSections = userSections.filter((s) => s.id !== actionSheetSection.id);
+                  const canMerge = otherSections.length > 0;
+                  return (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        if (canMerge) {
+                          setSheetMode('merge_select_target');
+                          setActionSheetError(null);
+                        }
+                      }}
+                      disabled={!canMerge}
+                      className={`w-full min-h-[52px] px-3.5 py-3 rounded-card flex items-center justify-between text-left transition-colors ${
+                        canMerge
+                          ? 'hover:bg-voco-hover cursor-pointer active:scale-[0.99]'
+                          : 'opacity-50 cursor-not-allowed'
+                      }`}
+                    >
+                      <div className="flex items-center space-x-3.5 min-w-0">
+                        <div className="w-10 h-10 rounded-control bg-voco-accent-soft text-voco-accent flex items-center justify-center shrink-0">
+                          <GitMerge className="w-5 h-5" />
+                        </div>
+                        <div className="min-w-0">
+                          <p className="text-sm font-semibold leading-snug text-voco-primary">
+                            Merge into another section...
+                          </p>
+                          <p className="text-xs text-voco-secondary mt-0.5">
+                            {canMerge
+                              ? 'Combine words into another section'
+                              : 'Requires at least 2 custom sections'}
+                          </p>
+                        </div>
                       </div>
-                      <p className="text-xs text-slate-400 dark:text-zinc-400 mt-0.5">
-                        Section settings & actions
+                      {canMerge && <ChevronRight className="w-4 h-4 text-voco-muted shrink-0" />}
+                    </button>
+                  );
+                })()}
+
+                {/* Rename Action */}
+                <button
+                  type="button"
+                  onClick={() => {
+                    setRenameInputName(actionSheetSection.name);
+                    setSheetMode('rename');
+                    setActionSheetError(null);
+                  }}
+                  className="w-full min-h-[52px] px-3.5 py-3 rounded-card flex items-center justify-between text-left transition-colors hover:bg-voco-hover cursor-pointer active:scale-[0.99]"
+                >
+                  <div className="flex items-center space-x-3.5 min-w-0">
+                    <div className="w-10 h-10 rounded-control bg-voco-surface text-voco-secondary flex items-center justify-center shrink-0">
+                      <Edit3 className="w-5 h-5" />
+                    </div>
+                    <div className="min-w-0">
+                      <p className="text-sm font-semibold leading-snug text-voco-primary">
+                        Rename Section
+                      </p>
+                      <p className="text-xs text-voco-secondary mt-0.5">
+                        Change section name
                       </p>
                     </div>
-                    <button
-                      type="button"
-                      onClick={closeActionSheet}
-                      className="p-2 rounded-full text-slate-400 hover:text-slate-600 dark:hover:text-zinc-200 hover:bg-slate-100 dark:hover:bg-zinc-800 transition-colors"
-                      aria-label="Close"
-                    >
-                      <X className="w-5 h-5" />
-                    </button>
                   </div>
+                  <ChevronRight className="w-4 h-4 text-voco-muted shrink-0" />
+                </button>
 
-                  <div className="space-y-1 pt-1">
-                    {/* Merge Action */}
-                    {(() => {
-                      const otherSections = userSections.filter((s) => s.id !== actionSheetSection.id);
-                      const canMerge = otherSections.length > 0;
-                      return (
-                        <button
-                          type="button"
-                          onClick={() => {
-                            if (canMerge) {
-                              setSheetMode('merge_select_target');
-                              setActionSheetError(null);
-                            }
-                          }}
-                          disabled={!canMerge}
-                          className={`w-full min-h-[52px] px-3.5 py-3 rounded-2xl flex items-center justify-between text-left transition-colors ${
-                            canMerge
-                              ? 'hover:bg-slate-50 dark:hover:bg-zinc-800/60 cursor-pointer active:scale-[0.99]'
-                              : 'opacity-50 cursor-not-allowed'
-                          }`}
-                        >
-                          <div className="flex items-center space-x-3.5 min-w-0">
-                            <div className="w-10 h-10 rounded-xl bg-indigo-50 dark:bg-indigo-950/40 text-[#6554F5] dark:text-[#8875F5] flex items-center justify-center shrink-0">
-                              <GitMerge className="w-5 h-5" />
-                            </div>
-                            <div className="min-w-0">
-                              <p
-                                className="text-sm font-semibold leading-snug"
-                                style={{ color: 'var(--voco-text-primary, #0F172A)' }}
-                              >
-                                Merge into another section...
-                              </p>
-                              <p className="text-xs text-slate-500 dark:text-zinc-400 mt-0.5">
-                                {canMerge
-                                  ? 'Combine words into another section'
-                                  : 'Requires at least 2 custom sections'}
-                              </p>
-                            </div>
-                          </div>
-                          {canMerge && <ChevronRight className="w-4 h-4 text-slate-400 shrink-0" />}
-                        </button>
-                      );
-                    })()}
+                {/* Delete Action */}
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSheetMode('delete');
+                    setActionSheetError(null);
+                  }}
+                  className="w-full min-h-[52px] px-3.5 py-3 rounded-card flex items-center justify-between text-left transition-colors hover:bg-voco-danger-soft text-voco-danger cursor-pointer active:scale-[0.99]"
+                >
+                  <div className="flex items-center space-x-3.5 min-w-0">
+                    <div className="w-10 h-10 rounded-control bg-voco-danger-soft text-voco-danger flex items-center justify-center shrink-0">
+                      <Trash2 className="w-5 h-5" />
+                    </div>
+                    <div className="min-w-0">
+                      <p className="text-sm font-semibold text-voco-danger leading-snug">
+                        Delete Section
+                      </p>
+                      <p className="text-xs text-voco-danger/80 mt-0.5">
+                        Words remain safely in All Words
+                      </p>
+                    </div>
+                  </div>
+                  <ChevronRight className="w-4 h-4 text-voco-danger/70 shrink-0" />
+                </button>
+              </div>
+            )}
 
-                    {/* Rename Action */}
+            {/* ── MODE: MERGE SELECT TARGET ── */}
+            {sheetMode === 'merge_select_target' && (
+              <div className="space-y-2 max-h-[50vh] overflow-y-auto pt-1">
+                {userSections
+                  .filter((s) => s.id !== actionSheetSection.id)
+                  .map((sec) => (
                     <button
+                      key={sec.id}
                       type="button"
                       onClick={() => {
-                        setRenameInputName(actionSheetSection.name);
-                        setSheetMode('rename');
-                        setActionSheetError(null);
+                        setMergeTargetSectionId(sec.id);
+                        setSheetMode('merge_confirm');
                       }}
-                      className="w-full min-h-[52px] px-3.5 py-3 rounded-2xl flex items-center justify-between text-left transition-colors hover:bg-slate-50 dark:hover:bg-zinc-800/60 cursor-pointer active:scale-[0.99]"
+                      className="w-full min-h-[50px] px-4 py-3 rounded-card flex items-center justify-between text-left transition-all border border-voco-border hover:border-voco-accent hover:bg-voco-hover cursor-pointer active:scale-[0.99]"
                     >
-                      <div className="flex items-center space-x-3.5 min-w-0">
-                        <div className="w-10 h-10 rounded-xl bg-slate-100 dark:bg-zinc-800 text-slate-600 dark:text-zinc-300 flex items-center justify-center shrink-0">
-                          <Edit3 className="w-5 h-5" />
-                        </div>
-                        <div className="min-w-0">
-                          <p
-                            className="text-sm font-semibold leading-snug"
-                            style={{ color: 'var(--voco-text-primary, #0F172A)' }}
-                          >
-                            Rename Section
-                          </p>
-                          <p className="text-xs text-slate-500 dark:text-zinc-400 mt-0.5">
-                            Change section name
-                          </p>
-                        </div>
+                      <div className="flex items-center space-x-3 min-w-0">
+                        <span className="font-bold text-sm truncate text-voco-primary">
+                          {sec.name}
+                        </span>
+                        <span className="text-[11px] font-medium px-2 py-0.5 rounded-pill bg-voco-surface text-voco-secondary shrink-0">
+                          {sectionWordCounts[sec.id] || 0} words
+                        </span>
                       </div>
-                      <ChevronRight className="w-4 h-4 text-slate-400 shrink-0" />
+                      <ChevronRight className="w-4 h-4 text-voco-muted shrink-0" />
                     </button>
+                  ))}
+              </div>
+            )}
 
-                    {/* Delete Action */}
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setSheetMode('delete');
-                        setActionSheetError(null);
-                      }}
-                      className="w-full min-h-[52px] px-3.5 py-3 rounded-2xl flex items-center justify-between text-left transition-colors hover:bg-rose-50/70 dark:hover:bg-rose-950/30 text-rose-600 dark:text-rose-400 cursor-pointer active:scale-[0.99]"
-                    >
-                      <div className="flex items-center space-x-3.5 min-w-0">
-                        <div className="w-10 h-10 rounded-xl bg-rose-50 dark:bg-rose-950/40 text-rose-500 flex items-center justify-center shrink-0">
-                          <Trash2 className="w-5 h-5" />
-                        </div>
-                        <div className="min-w-0">
-                          <p className="text-sm font-semibold text-rose-600 dark:text-rose-400 leading-snug">
-                            Delete Section
-                          </p>
-                          <p className="text-xs text-rose-500/80 dark:text-rose-400/80 mt-0.5">
-                            Words remain safely in All Words
-                          </p>
-                        </div>
-                      </div>
-                      <ChevronRight className="w-4 h-4 text-rose-400 shrink-0" />
-                    </button>
-                  </div>
-                </div>
-              )}
+            {/* ── MODE: MERGE CONFIRM ── */}
+            {sheetMode === 'merge_confirm' && (() => {
+              const targetSec = sections.find((s) => s.id === mergeTargetSectionId);
+              const sourceCount = sectionWordCounts[actionSheetSection.id] || 0;
+              const targetCount = targetSec ? (sectionWordCounts[targetSec.id] || 0) : 0;
 
-              {/* ── MODE: MERGE SELECT TARGET ── */}
-              {sheetMode === 'merge_select_target' && (
+              return (
                 <div>
-                  <div className="flex items-center justify-between pb-3.5 mb-3 border-b border-slate-100 dark:border-zinc-800">
-                    <div className="flex items-center space-x-2 min-w-0">
-                      <button
-                        type="button"
-                        onClick={() => setSheetMode('options')}
-                        className="p-1.5 -ml-1 rounded-full text-slate-400 hover:text-slate-700 dark:hover:text-zinc-200 hover:bg-slate-100 dark:hover:bg-zinc-800 cursor-pointer"
-                        aria-label="Back"
-                      >
-                        <ArrowLeft className="w-5 h-5" />
-                      </button>
+                  {/* Visual Merge Diagram */}
+                  <div className="p-4 rounded-card bg-voco-surface border border-voco-border mb-4 space-y-3">
+                    <div className="flex items-center justify-between">
                       <div className="min-w-0">
-                        <h3
-                          className="text-base font-bold truncate"
-                          style={{ color: 'var(--voco-text-primary, #0F172A)' }}
-                        >
-                          Merge &ldquo;{actionSheetSection.name}&rdquo;
-                        </h3>
-                        <p className="text-xs text-slate-400 dark:text-zinc-400">
-                          Select the target section to receive these words
-                        </p>
-                      </div>
-                    </div>
-                    <button
-                      type="button"
-                      onClick={closeActionSheet}
-                      className="p-2 rounded-full text-slate-400 hover:text-slate-600 dark:hover:text-zinc-200"
-                    >
-                      <X className="w-5 h-5" />
-                    </button>
-                  </div>
-
-                  <div className="space-y-2 max-h-[50vh] overflow-y-auto pt-1">
-                    {userSections
-                      .filter((s) => s.id !== actionSheetSection.id)
-                      .map((sec) => (
-                        <button
-                          key={sec.id}
-                          type="button"
-                          onClick={() => {
-                            setMergeTargetSectionId(sec.id);
-                            setSheetMode('merge_confirm');
-                          }}
-                          className="w-full min-h-[50px] px-4 py-3 rounded-2xl flex items-center justify-between text-left transition-all border border-slate-200/80 dark:border-[#30333E] hover:border-indigo-400 hover:bg-slate-50 dark:hover:bg-zinc-800/60 cursor-pointer active:scale-[0.99]"
-                        >
-                          <div className="flex items-center space-x-3 min-w-0">
-                            <span
-                              className="font-bold text-sm truncate"
-                              style={{ color: 'var(--voco-text-primary, #0F172A)' }}
-                            >
-                              {sec.name}
-                            </span>
-                            <span className="text-[11px] font-medium px-2 py-0.5 rounded-full bg-slate-100 dark:bg-zinc-800 text-slate-500 dark:text-zinc-400 shrink-0">
-                              {sectionWordCounts[sec.id] || 0} words
-                            </span>
-                          </div>
-                          <ChevronRight className="w-4 h-4 text-slate-400 shrink-0" />
-                        </button>
-                      ))}
-                  </div>
-                </div>
-              )}
-
-              {/* ── MODE: MERGE CONFIRM ── */}
-              {sheetMode === 'merge_confirm' && (() => {
-                const targetSec = sections.find((s) => s.id === mergeTargetSectionId);
-                const sourceCount = sectionWordCounts[actionSheetSection.id] || 0;
-                const targetCount = targetSec ? (sectionWordCounts[targetSec.id] || 0) : 0;
-
-                return (
-                  <div>
-                    <div className="flex items-center justify-between pb-3.5 mb-3 border-b border-slate-100 dark:border-zinc-800">
-                      <div className="flex items-center space-x-2 min-w-0">
-                        <button
-                          type="button"
-                          onClick={() => setSheetMode('merge_select_target')}
-                          className="p-1.5 -ml-1 rounded-full text-slate-400 hover:text-slate-700 dark:hover:text-zinc-200 hover:bg-slate-100 dark:hover:bg-zinc-800 cursor-pointer"
-                          aria-label="Back"
-                        >
-                          <ArrowLeft className="w-5 h-5" />
-                        </button>
-                        <h3
-                          className="text-base font-bold truncate"
-                          style={{ color: 'var(--voco-text-primary, #0F172A)' }}
-                        >
-                          Confirm Merge
-                        </h3>
-                      </div>
-                      <button
-                        type="button"
-                        onClick={closeActionSheet}
-                        className="p-2 rounded-full text-slate-400 hover:text-slate-600 dark:hover:text-zinc-200"
-                      >
-                        <X className="w-5 h-5" />
-                      </button>
-                    </div>
-
-                    {/* Visual Merge Diagram */}
-                    <div className="p-4 rounded-2xl bg-slate-50 dark:bg-zinc-900/60 border border-slate-200/80 dark:border-[#30333E] mb-4 space-y-3">
-                      <div className="flex items-center justify-between">
-                        <div className="min-w-0">
-                          <span className="text-[10px] font-bold text-slate-400 uppercase tracking-wider block">Source</span>
-                          <span className="font-bold text-sm text-slate-800 dark:text-zinc-100 truncate block">
-                            {actionSheetSection.name}
-                          </span>
-                        </div>
-                        <span className="text-xs font-semibold px-2 py-0.5 rounded-full bg-white dark:bg-zinc-800 border border-slate-200 dark:border-zinc-700 text-slate-600 dark:text-zinc-300">
-                          {sourceCount} words
+                        <span className="text-[10px] font-bold text-voco-muted uppercase tracking-wider block">Source</span>
+                        <span className="font-bold text-sm text-voco-primary truncate block">
+                          {actionSheetSection.name}
                         </span>
                       </div>
-
-                      <div className="flex items-center justify-center">
-                        <div className="w-8 h-8 rounded-full bg-indigo-100 dark:bg-indigo-950/60 text-[#6554F5] dark:text-[#8875F5] flex items-center justify-center border border-indigo-200 dark:border-indigo-900/40">
-                          <GitMerge className="w-4 h-4" />
-                        </div>
-                      </div>
-
-                      <div className="flex items-center justify-between">
-                        <div className="min-w-0">
-                          <span className="text-[10px] font-bold text-indigo-500 uppercase tracking-wider block">Target</span>
-                          <span className="font-bold text-sm text-slate-800 dark:text-zinc-100 truncate block">
-                            {targetSec?.name || 'Target Section'}
-                          </span>
-                        </div>
-                        <span className="text-xs font-semibold px-2 py-0.5 rounded-full bg-white dark:bg-zinc-800 border border-slate-200 dark:border-zinc-700 text-slate-600 dark:text-zinc-300">
-                          {targetCount} words
-                        </span>
-                      </div>
+                      <span className="text-xs font-semibold px-2 py-0.5 rounded-pill bg-voco-card border border-voco-border text-voco-secondary">
+                        {sourceCount} words
+                      </span>
                     </div>
 
-                    <p className="text-xs text-slate-500 dark:text-zinc-400 mb-4 leading-relaxed">
-                      All words from &ldquo;<strong className="text-slate-800 dark:text-zinc-200">{actionSheetSection.name}</strong>&rdquo; will be added to &ldquo;<strong className="text-slate-800 dark:text-zinc-200">{targetSec?.name}</strong>&rdquo;. Words already in the target section will not be duplicated.
-                    </p>
-
-                    {/* Toggle: Delete Source After Merging */}
-                    <label className="flex items-center justify-between p-3.5 rounded-2xl border border-slate-200/80 dark:border-[#30333E] hover:bg-slate-50/50 dark:hover:bg-zinc-900/30 cursor-pointer mb-5 transition-colors">
-                      <div className="min-w-0 pr-3">
-                        <p className="text-xs font-bold text-slate-800 dark:text-zinc-100">
-                          Delete &ldquo;{actionSheetSection.name}&rdquo; after merge
-                        </p>
-                        <p className="text-[11px] text-slate-400 dark:text-zinc-400 mt-0.5">
-                          Removes this section once merged. Words stay safe in All Words.
-                        </p>
-                      </div>
-                      <input
-                        type="checkbox"
-                        checked={deleteSourceAfterMerge}
-                        onChange={(e) => setDeleteSourceAfterMerge(e.target.checked)}
-                        className="w-5 h-5 rounded text-[#6554F5] focus:ring-[#8875F5] border-slate-300 dark:border-zinc-700 cursor-pointer shrink-0"
-                      />
-                    </label>
-
-                    {actionSheetError && (
-                      <p className="text-xs text-rose-500 font-semibold mb-3">{actionSheetError}</p>
-                    )}
-
-                    {/* Action Buttons (min 44px height) */}
-                    <div className="flex gap-2.5">
-                      <button
-                        type="button"
-                        onClick={() => setSheetMode('merge_select_target')}
-                        className="flex-1 min-h-[44px] py-2.5 px-4 border border-slate-200 dark:border-zinc-800 hover:bg-slate-50 dark:hover:bg-zinc-900 text-slate-700 dark:text-zinc-300 text-xs font-bold rounded-xl transition-all cursor-pointer"
-                      >
-                        Cancel
-                      </button>
-                      <button
-                        type="button"
-                        onClick={handlePerformMerge}
-                        disabled={isSubmittingAction}
-                        className="flex-1 min-h-[44px] py-2.5 px-4 bg-[#6554F5] hover:bg-[#5443E8] disabled:opacity-50 text-white text-xs font-bold rounded-xl transition-all shadow-xs cursor-pointer flex items-center justify-center space-x-1.5"
-                        style={{
-                          backgroundColor: 'var(--voco-accent, #6554F5)',
-                        }}
-                      >
+                    <div className="flex items-center justify-center">
+                      <div className="w-8 h-8 rounded-pill bg-voco-accent-soft text-voco-accent flex items-center justify-center border border-voco-accent-border">
                         <GitMerge className="w-4 h-4" />
-                        <span>{isSubmittingAction ? 'Merging...' : 'Merge Sections'}</span>
-                      </button>
+                      </div>
+                    </div>
+
+                    <div className="flex items-center justify-between">
+                      <div className="min-w-0">
+                        <span className="text-[10px] font-bold text-voco-accent uppercase tracking-wider block">Target</span>
+                        <span className="font-bold text-sm text-voco-primary truncate block">
+                          {targetSec?.name || 'Target Section'}
+                        </span>
+                      </div>
+                      <span className="text-xs font-semibold px-2 py-0.5 rounded-pill bg-voco-card border border-voco-border text-voco-secondary">
+                        {targetCount} words
+                      </span>
                     </div>
                   </div>
-                );
-              })()}
 
-              {/* ── MODE: RENAME ── */}
-              {sheetMode === 'rename' && (
-                <div>
-                  <div className="flex items-center justify-between pb-3.5 mb-3 border-b border-slate-100 dark:border-zinc-800">
-                    <div className="flex items-center space-x-2 min-w-0">
-                      <button
-                        type="button"
-                        onClick={() => setSheetMode('options')}
-                        className="p-1.5 -ml-1 rounded-full text-slate-400 hover:text-slate-700 dark:hover:text-zinc-200 hover:bg-slate-100 dark:hover:bg-zinc-800 cursor-pointer"
-                        aria-label="Back"
-                      >
-                        <ArrowLeft className="w-5 h-5" />
-                      </button>
-                      <h3
-                        className="text-base font-bold truncate"
-                        style={{ color: 'var(--voco-text-primary, #0F172A)' }}
-                      >
-                        Rename Section
-                      </h3>
-                    </div>
-                    <button
-                      type="button"
-                      onClick={closeActionSheet}
-                      className="p-2 rounded-full text-slate-400 hover:text-slate-600 dark:hover:text-zinc-200"
-                    >
-                      <X className="w-5 h-5" />
-                    </button>
-                  </div>
+                  <p className="text-xs text-voco-secondary mb-4 leading-relaxed">
+                    All words from &ldquo;<strong className="text-voco-primary">{actionSheetSection.name}</strong>&rdquo; will be added to &ldquo;<strong className="text-voco-primary">{targetSec?.name}</strong>&rdquo;. Words already in the target section will not be duplicated.
+                  </p>
 
-                  <form onSubmit={handlePerformRename} className="space-y-4 pt-1">
-                    <div>
-                      <label className="text-xs font-semibold text-slate-600 dark:text-zinc-300 block mb-1.5">
-                        Section Name
-                      </label>
-                      <input
-                        type="text"
-                        value={renameInputName}
-                        onChange={(e) => {
-                          setRenameInputName(e.target.value);
-                          setActionSheetError(null);
-                        }}
-                        placeholder="New section name"
-                        maxLength={30}
-                        autoFocus
-                        className="w-full px-3.5 py-2.5 text-sm rounded-xl border border-slate-300 dark:border-[#3E4452] bg-white dark:bg-[#121318] text-slate-800 dark:text-zinc-100 focus:outline-none focus:ring-2 focus:ring-[#8875F5]/30 focus:border-[#8875F5]"
-                      />
-                      {actionSheetError && (
-                        <p className="text-xs text-rose-500 font-semibold mt-1.5">{actionSheetError}</p>
-                      )}
+                  {/* Toggle: Delete Source After Merging */}
+                  <label className="flex items-center justify-between p-3.5 rounded-card border border-voco-border hover:bg-voco-hover cursor-pointer mb-5 transition-colors">
+                    <div className="min-w-0 pr-3">
+                      <p className="text-xs font-bold text-voco-primary">
+                        Delete &ldquo;{actionSheetSection.name}&rdquo; after merge
+                      </p>
+                      <p className="text-[11px] text-voco-muted mt-0.5">
+                        Removes this section once merged. Words stay safe in All Words.
+                      </p>
                     </div>
-
-                    <div className="flex gap-2.5 pt-2">
-                      <button
-                        type="button"
-                        onClick={() => setSheetMode('options')}
-                        className="flex-1 min-h-[44px] py-2.5 px-4 border border-slate-200 dark:border-zinc-800 hover:bg-slate-50 dark:hover:bg-zinc-900 text-slate-700 dark:text-zinc-300 text-xs font-bold rounded-xl transition-all cursor-pointer"
-                      >
-                        Cancel
-                      </button>
-                      <button
-                        type="submit"
-                        disabled={isSubmittingAction}
-                        className="flex-1 min-h-[44px] py-2.5 px-4 bg-[#6554F5] hover:bg-[#5443E8] disabled:opacity-50 text-white text-xs font-bold rounded-xl transition-all shadow-xs cursor-pointer flex items-center justify-center"
-                        style={{
-                          backgroundColor: 'var(--voco-accent, #6554F5)',
-                        }}
-                      >
-                        {isSubmittingAction ? 'Saving...' : 'Save Name'}
-                      </button>
-                    </div>
-                  </form>
-                </div>
-              )}
-
-              {/* ── MODE: DELETE ── */}
-              {sheetMode === 'delete' && (
-                <div>
-                  <div className="flex items-center justify-between pb-3.5 mb-3 border-b border-slate-100 dark:border-zinc-800">
-                    <div className="flex items-center space-x-2 min-w-0">
-                      <button
-                        type="button"
-                        onClick={() => setSheetMode('options')}
-                        className="p-1.5 -ml-1 rounded-full text-slate-400 hover:text-slate-700 dark:hover:text-zinc-200 hover:bg-slate-100 dark:hover:bg-zinc-800 cursor-pointer"
-                        aria-label="Back"
-                      >
-                        <ArrowLeft className="w-5 h-5" />
-                      </button>
-                      <h3 className="text-base font-bold text-rose-600 dark:text-rose-400 truncate">
-                        Delete Section?
-                      </h3>
-                    </div>
-                    <button
-                      type="button"
-                      onClick={closeActionSheet}
-                      className="p-2 rounded-full text-slate-400 hover:text-slate-600 dark:hover:text-zinc-200"
-                    >
-                      <X className="w-5 h-5" />
-                    </button>
-                  </div>
-
-                  <div className="text-center py-2 space-y-3">
-                    <div className="w-12 h-12 rounded-full bg-rose-50 dark:bg-rose-950/40 text-rose-600 dark:text-rose-400 flex items-center justify-center mx-auto border border-rose-200 dark:border-rose-900/40">
-                      <AlertTriangle className="w-6 h-6" />
-                    </div>
-                    <p className="text-sm font-semibold text-slate-800 dark:text-zinc-100">
-                      Delete &ldquo;{actionSheetSection.name}&rdquo;?
-                    </p>
-                    <p className="text-xs text-slate-500 dark:text-zinc-400 max-w-sm mx-auto leading-relaxed">
-                      All <strong className="text-slate-700 dark:text-zinc-200">{sectionWordCounts[actionSheetSection.id] || 0} words</strong> in this section will stay safe in <strong className="text-slate-700 dark:text-zinc-200">All Words</strong>. You can undo this action within 8 seconds.
-                    </p>
-                  </div>
+                    <input
+                      type="checkbox"
+                      checked={deleteSourceAfterMerge}
+                      onChange={(e) => setDeleteSourceAfterMerge(e.target.checked)}
+                      className="w-5 h-5 rounded-control text-voco-accent accent-voco-accent border-voco-border cursor-pointer shrink-0"
+                    />
+                  </label>
 
                   {actionSheetError && (
-                    <p className="text-xs text-rose-500 font-semibold mb-3 text-center">{actionSheetError}</p>
+                    <p className="text-xs text-voco-danger font-semibold mb-3">{actionSheetError}</p>
                   )}
 
-                  <div className="flex gap-2.5 pt-4">
+                  {/* Action Buttons (min 44px height) */}
+                  <div className="flex gap-2.5">
                     <button
                       type="button"
-                      onClick={() => setSheetMode('options')}
-                      className="flex-1 min-h-[44px] py-2.5 px-4 border border-slate-200 dark:border-zinc-800 hover:bg-slate-50 dark:hover:bg-zinc-900 text-slate-700 dark:text-zinc-300 text-xs font-bold rounded-xl transition-all cursor-pointer"
+                      onClick={() => setSheetMode('merge_select_target')}
+                      className="flex-1 min-h-[44px] py-2.5 px-4 border border-voco-border hover:bg-voco-hover text-voco-secondary text-xs font-bold rounded-control transition-all cursor-pointer"
                     >
                       Cancel
                     </button>
                     <button
                       type="button"
-                      onClick={handlePerformDelete}
+                      onClick={handlePerformMerge}
                       disabled={isSubmittingAction}
-                      className="flex-1 min-h-[44px] py-2.5 px-4 bg-rose-600 hover:bg-rose-700 active:bg-rose-800 disabled:opacity-50 text-white text-xs font-bold rounded-xl transition-all shadow-xs cursor-pointer flex items-center justify-center space-x-1.5"
+                      className="flex-1 min-h-[44px] py-2.5 px-4 bg-voco-accent hover:bg-voco-accent-hover disabled:opacity-50 text-voco-on-accent text-xs font-bold rounded-control transition-all shadow-xs cursor-pointer flex items-center justify-center space-x-1.5"
                     >
-                      <Trash2 className="w-4 h-4" />
-                      <span>{isSubmittingAction ? 'Deleting...' : 'Delete Section'}</span>
+                      <GitMerge className="w-4 h-4" />
+                      <span>{isSubmittingAction ? 'Merging...' : 'Merge Sections'}</span>
                     </button>
                   </div>
                 </div>
-              )}
+              );
+            })()}
 
-              {/* ── MODE: ALL WORDS INFO ── */}
-              {sheetMode === 'all_words_info' && (
+            {/* ── MODE: RENAME ── */}
+            {sheetMode === 'rename' && (
+              <form onSubmit={handlePerformRename} className="space-y-4 pt-1">
                 <div>
-                  <div className="flex items-center justify-between pb-3.5 mb-3 border-b border-slate-100 dark:border-zinc-800">
-                    <div className="min-w-0 pr-3">
-                      <div className="flex items-center space-x-2">
-                        <h3
-                          className="text-base font-bold truncate"
-                          style={{ color: 'var(--voco-text-primary, #0F172A)' }}
-                        >
-                          All Words
-                        </h3>
-                        <span className="shrink-0 text-[11px] font-semibold px-2 py-0.5 rounded-full bg-slate-100 dark:bg-zinc-800 text-slate-500 dark:text-zinc-400">
-                          {words.length} words
-                        </span>
-                      </div>
-                      <p className="text-xs text-slate-400 dark:text-zinc-400 mt-0.5">
-                        Default vocabulary collection
+                  <label className="text-xs font-semibold text-voco-secondary block mb-1.5">
+                    Section Name
+                  </label>
+                  <input
+                    type="text"
+                    value={renameInputName}
+                    onChange={(e) => {
+                      setRenameInputName(e.target.value);
+                      setActionSheetError(null);
+                    }}
+                    placeholder="New section name"
+                    maxLength={30}
+                    autoFocus
+                    className="w-full min-h-[44px] px-3.5 py-2.5 text-sm rounded-control border border-voco-border bg-voco-surface text-voco-primary placeholder:text-voco-muted focus:outline-none focus:ring-2 focus:ring-voco-accent-ring focus:border-voco-accent"
+                  />
+                  {actionSheetError && (
+                    <p className="text-xs text-voco-danger font-semibold mt-1.5">{actionSheetError}</p>
+                  )}
+                </div>
+
+                <div className="flex gap-2.5 pt-2">
+                  <button
+                    type="button"
+                    onClick={() => setSheetMode('options')}
+                    className="flex-1 min-h-[44px] py-2.5 px-4 border border-voco-border hover:bg-voco-hover text-voco-secondary text-xs font-bold rounded-control transition-all cursor-pointer"
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    type="submit"
+                    disabled={isSubmittingAction}
+                    className="flex-1 min-h-[44px] py-2.5 px-4 bg-voco-accent hover:bg-voco-accent-hover disabled:opacity-50 text-voco-on-accent text-xs font-bold rounded-control transition-all shadow-xs cursor-pointer flex items-center justify-center"
+                  >
+                    {isSubmittingAction ? 'Saving...' : 'Save Name'}
+                  </button>
+                </div>
+              </form>
+            )}
+
+            {/* ── MODE: DELETE ── */}
+            {sheetMode === 'delete' && (
+              <div>
+                <div className="text-center py-2 space-y-3">
+                  <div className="w-12 h-12 rounded-pill bg-voco-danger-soft text-voco-danger flex items-center justify-center mx-auto border border-voco-danger/30">
+                    <AlertTriangle className="w-6 h-6" />
+                  </div>
+                  <p className="text-sm font-semibold text-voco-primary">
+                    Delete &ldquo;{actionSheetSection.name}&rdquo;?
+                  </p>
+                  <p className="text-xs text-voco-secondary max-w-sm mx-auto leading-relaxed">
+                    All <strong className="text-voco-primary">{sectionWordCounts[actionSheetSection.id] || 0} words</strong> in this section will stay safe in <strong className="text-voco-primary">All Words</strong>. You can undo this action within 8 seconds.
+                  </p>
+                </div>
+
+                {actionSheetError && (
+                  <p className="text-xs text-voco-danger font-semibold mb-3 text-center">{actionSheetError}</p>
+                )}
+
+                <div className="flex gap-2.5 pt-4">
+                  <button
+                    type="button"
+                    onClick={() => setSheetMode('options')}
+                    className="flex-1 min-h-[44px] py-2.5 px-4 border border-voco-border hover:bg-voco-hover text-voco-secondary text-xs font-bold rounded-control transition-all cursor-pointer"
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handlePerformDelete}
+                    disabled={isSubmittingAction}
+                    className="flex-1 min-h-[44px] py-2.5 px-4 bg-voco-danger hover:opacity-90 disabled:opacity-50 text-voco-on-accent text-xs font-bold rounded-control transition-all shadow-xs cursor-pointer flex items-center justify-center space-x-1.5"
+                  >
+                    <Trash2 className="w-4 h-4" />
+                    <span>{isSubmittingAction ? 'Deleting...' : 'Delete Section'}</span>
+                  </button>
+                </div>
+              </div>
+            )}
+
+            {/* ── MODE: ALL WORDS INFO ── */}
+            {sheetMode === 'all_words_info' && (
+              <div>
+                {/* Info Callout */}
+                <div className="p-3.5 rounded-card bg-voco-accent-soft border border-voco-accent-border flex items-start space-x-3 mb-3">
+                  <Info className="w-5 h-5 text-voco-accent shrink-0 mt-0.5" />
+                  <p className="text-xs text-voco-primary leading-relaxed">
+                    <strong>All Words</strong> is your primary library containing every saved word. It cannot be renamed, merged, or deleted.
+                  </p>
+                </div>
+
+                {/* Quick Actions */}
+                <div className="space-y-1.5 pt-1">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setIsSelectionMode(true);
+                      closeActionSheet();
+                    }}
+                    className="w-full min-h-[50px] px-3.5 py-3 rounded-card flex items-center space-x-3 text-left transition-colors hover:bg-voco-hover cursor-pointer"
+                  >
+                    <div className="w-9 h-9 rounded-control bg-voco-surface text-voco-accent flex items-center justify-center shrink-0">
+                      <CheckSquare className="w-4 h-4" />
+                    </div>
+                    <div className="min-w-0">
+                      <p className="text-sm font-semibold text-voco-primary">
+                        Select Words
+                      </p>
+                      <p className="text-xs text-voco-muted">
+                        Choose words to add to a custom section or delete
                       </p>
                     </div>
-                    <button
-                      type="button"
-                      onClick={closeActionSheet}
-                      className="p-2 rounded-full text-slate-400 hover:text-slate-600 dark:hover:text-zinc-200 hover:bg-slate-100 dark:hover:bg-zinc-800 transition-colors"
-                      aria-label="Close"
-                    >
-                      <X className="w-5 h-5" />
-                    </button>
-                  </div>
+                  </button>
 
-                  {/* Info Callout */}
-                  <div className="p-3.5 rounded-2xl bg-indigo-50/60 dark:bg-indigo-950/30 border border-indigo-100 dark:border-indigo-900/40 flex items-start space-x-3 mb-3">
-                    <Info className="w-5 h-5 text-[#6554F5] dark:text-[#8875F5] shrink-0 mt-0.5" />
-                    <p className="text-xs text-indigo-950 dark:text-zinc-200 leading-relaxed">
-                      <strong>All Words</strong> is your primary library containing every saved word. It cannot be renamed, merged, or deleted.
-                    </p>
-                  </div>
-
-                  {/* Quick Actions */}
-                  <div className="space-y-1.5 pt-1">
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setIsSelectionMode(true);
-                        closeActionSheet();
-                      }}
-                      className="w-full min-h-[50px] px-3.5 py-3 rounded-2xl flex items-center space-x-3 text-left transition-colors hover:bg-slate-50 dark:hover:bg-zinc-800/60 cursor-pointer"
-                    >
-                      <div className="w-9 h-9 rounded-xl bg-slate-100 dark:bg-zinc-800 text-slate-600 dark:text-zinc-300 flex items-center justify-center shrink-0">
-                        <CheckSquare className="w-4 h-4 text-[#6554F5]" />
-                      </div>
-                      <div className="min-w-0">
-                        <p className="text-sm font-semibold text-slate-800 dark:text-zinc-100">
-                          Select Words
-                        </p>
-                        <p className="text-xs text-slate-400 dark:text-zinc-400">
-                          Choose words to add to a custom section or delete
-                        </p>
-                      </div>
-                    </button>
-
-                    <button
-                      type="button"
-                      onClick={() => {
-                        closeActionSheet();
-                        handleOpenCreateSection();
-                      }}
-                      className="w-full min-h-[50px] px-3.5 py-3 rounded-2xl flex items-center space-x-3 text-left transition-colors hover:bg-slate-50 dark:hover:bg-zinc-800/60 cursor-pointer"
-                    >
-                      <div className="w-9 h-9 rounded-xl bg-indigo-50 dark:bg-indigo-950/40 text-[#6554F5] dark:text-[#8875F5] flex items-center justify-center shrink-0">
-                        <Plus className="w-4 h-4" />
-                      </div>
-                      <div className="min-w-0">
-                        <p className="text-sm font-semibold text-slate-800 dark:text-zinc-100">
-                          Create New Section
-                        </p>
-                        <p className="text-xs text-slate-400 dark:text-zinc-400">
-                          Organize your words into custom groups
-                        </p>
-                      </div>
-                    </button>
-                  </div>
-
-                  <div className="pt-4">
-                    <button
-                      type="button"
-                      onClick={closeActionSheet}
-                      className="w-full min-h-[44px] py-2.5 px-4 border border-slate-200 dark:border-zinc-800 hover:bg-slate-50 dark:hover:bg-zinc-900 text-slate-700 dark:text-zinc-300 text-xs font-bold rounded-xl transition-all cursor-pointer"
-                    >
-                      Close
-                    </button>
-                  </div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      closeActionSheet();
+                      handleOpenCreateSection();
+                    }}
+                    className="w-full min-h-[50px] px-3.5 py-3 rounded-card flex items-center space-x-3 text-left transition-colors hover:bg-voco-hover cursor-pointer"
+                  >
+                    <div className="w-9 h-9 rounded-control bg-voco-accent-soft text-voco-accent flex items-center justify-center shrink-0">
+                      <Plus className="w-4 h-4" />
+                    </div>
+                    <div className="min-w-0">
+                      <p className="text-sm font-semibold text-voco-primary">
+                        Create New Section
+                      </p>
+                      <p className="text-xs text-voco-muted">
+                        Organize your words into custom groups
+                      </p>
+                    </div>
+                  </button>
                 </div>
-              )}
-            </div>
-          </div>,
-          document.body
+
+                <div className="pt-4">
+                  <button
+                    type="button"
+                    onClick={closeActionSheet}
+                    className="w-full min-h-[44px] py-2.5 px-4 border border-voco-border hover:bg-voco-hover text-voco-secondary text-xs font-bold rounded-control transition-all cursor-pointer"
+                  >
+                    Close
+                  </button>
+                </div>
+              </div>
+            )}
+          </>
         )}
+      </BottomSheet>
 
       {/* ━━ Undo Toast (8-Second Auto Dismiss) ━━ */}
       {undoToast &&
@@ -1757,29 +1620,19 @@ export const WordList: React.FC<WordListProps> = ({
             aria-live="polite"
             className="fixed bottom-20 left-4 right-4 max-w-md mx-auto z-50 animate-fade-in-up"
           >
-            <div
-              className="p-3.5 rounded-2xl shadow-elevated border flex items-center justify-between gap-3 backdrop-blur-md transition-all"
-              style={{
-                backgroundColor: 'var(--voco-bg-card, #1B1D25)',
-                borderColor: 'var(--voco-border, #30333E)',
-                color: 'var(--voco-text-primary, #FFFFFF)',
-              }}
-            >
+            <div className="p-3.5 rounded-card shadow-elevated border border-voco-border bg-voco-card text-voco-primary flex items-center justify-between gap-3 backdrop-blur-md transition-all">
               <div className="flex items-center space-x-2.5 min-w-0">
-                <CheckCircle2 className="w-4 h-4 text-emerald-500 shrink-0" />
+                <CheckCircle2 className="w-4 h-4 text-voco-success shrink-0" />
                 <p className="text-xs font-semibold truncate">
                   {undoToast.message}
                 </p>
               </div>
 
-              <div className="flex items-center space-x-1.5 shrink-0">
+              <div className="flex items-center space-x-1 shrink-0">
                 <button
                   type="button"
                   onClick={handlePerformUndo}
-                  className="px-3 py-1.5 min-h-[36px] rounded-xl font-bold text-xs flex items-center space-x-1.5 transition-colors cursor-pointer text-white shadow-xs"
-                  style={{
-                    backgroundColor: 'var(--voco-accent, #6554F5)',
-                  }}
+                  className="px-3 py-1.5 min-h-[44px] rounded-control font-bold text-xs flex items-center space-x-1.5 transition-colors cursor-pointer bg-voco-accent hover:bg-voco-accent-hover text-voco-on-accent shadow-xs"
                 >
                   <RotateCcw className="w-3.5 h-3.5" />
                   <span>Undo</span>
@@ -1787,10 +1640,10 @@ export const WordList: React.FC<WordListProps> = ({
                 <button
                   type="button"
                   onClick={handleDismissUndoToast}
-                  className="p-1.5 rounded-lg text-slate-400 hover:text-slate-200 transition-colors cursor-pointer"
+                  className="min-w-[44px] min-h-[44px] flex items-center justify-center rounded-control text-voco-muted hover:text-voco-primary transition-colors cursor-pointer"
                   aria-label="Dismiss toast"
                 >
-                  <X className="w-3.5 h-3.5" />
+                  <X className="w-4 h-4" />
                 </button>
               </div>
             </div>
@@ -1799,185 +1652,176 @@ export const WordList: React.FC<WordListProps> = ({
         )}
 
       {/* Manage Word Sections Modal */}
-      {manageSectionsWord &&
-        createPortal(
-          <div
-            role="dialog"
-            aria-modal="true"
-            className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-4 transition-colors overflow-hidden"
-          >
-            <div className="bg-white dark:bg-[#1B1D25] w-full max-w-sm rounded-2xl shadow-elevated border border-slate-200/90 dark:border-[#30333E] p-6 relative transition-colors animate-fade-in-up">
-              <h3 className="text-base font-bold text-slate-900 dark:text-zinc-100 mb-1">
-                Sections for &ldquo;{manageSectionsWord.word}&rdquo;
-              </h3>
-              <p className="text-xs text-slate-500 dark:text-zinc-400 mb-4">
-                Choose which sections this word belongs to.
-              </p>
-
-              {userSections.length === 0 ? (
-                <div className="text-center py-6">
-                  <Tag className="w-8 h-8 text-slate-300 dark:text-zinc-600 mx-auto mb-2" />
-                  <p className="text-xs text-slate-500 dark:text-zinc-400">
-                    No custom sections created yet.
-                  </p>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setManageSectionsWord(null);
-                      setShowCreateSectionModal(true);
-                    }}
-                    className="mt-3 text-xs font-bold text-[#6554F5] dark:text-[#8875F5] hover:underline"
-                  >
-                    + Create a section first
-                  </button>
-                </div>
-              ) : (
-                <div className="space-y-2 max-h-60 overflow-y-auto pr-1 mb-4">
-                  {userSections.map((sec) => {
-                    const isChecked = manageSelectedSectionIds.includes(sec.id);
-                    return (
-                      <label
-                        key={sec.id}
-                        className={`flex items-center justify-between p-2.5 rounded-xl border cursor-pointer transition-all ${
-                          isChecked
-                            ? 'bg-indigo-50/60 dark:bg-[#6554F5]/10 border-indigo-200 dark:border-[#6554F5]/30 text-indigo-950 dark:text-zinc-100 font-semibold'
-                            : 'bg-white dark:bg-[#181A22] border-slate-200 dark:border-zinc-800 text-slate-700 dark:text-zinc-300'
-                        }`}
-                      >
-                        <span className="text-xs">{sec.name}</span>
-                        <input
-                          type="checkbox"
-                          checked={isChecked}
-                          onChange={() => handleToggleSectionForWord(sec.id)}
-                          className="w-4 h-4 rounded text-[#6554F5] accent-[#6554F5]"
-                        />
-                      </label>
-                    );
-                  })}
-                </div>
-              )}
-
-              <div className="flex gap-2.5">
+      <BottomSheet
+        isOpen={Boolean(manageSectionsWord)}
+        onClose={() => setManageSectionsWord(null)}
+        variant="dialog"
+        dialogCenteredMobile
+        maxWidthClass="max-w-sm"
+        title={manageSectionsWord ? `Sections for "${manageSectionsWord.word}"` : 'Sections'}
+        subtitle="Choose which sections this word belongs to."
+        ariaLabel="Manage word sections"
+      >
+        {manageSectionsWord && (
+          <>
+            {userSections.length === 0 ? (
+              <div className="text-center py-6">
+                <Tag className="w-8 h-8 text-voco-muted mx-auto mb-2" />
+                <p className="text-xs text-voco-secondary">
+                  No custom sections created yet.
+                </p>
                 <button
                   type="button"
-                  onClick={() => setManageSectionsWord(null)}
-                  className="flex-1 py-2.5 px-4 border border-slate-200 dark:border-zinc-800 hover:bg-slate-50 dark:hover:bg-zinc-900 text-slate-700 dark:text-zinc-300 text-xs font-semibold rounded-xl transition-all"
+                  onClick={() => {
+                    setManageSectionsWord(null);
+                    setShowCreateSectionModal(true);
+                  }}
+                  className="mt-3 min-h-[44px] px-3 text-xs font-bold text-voco-accent hover:underline cursor-pointer"
                 >
-                  Cancel
-                </button>
-                <button
-                  type="button"
-                  onClick={handleSaveWordSections}
-                  className="flex-1 py-2.5 px-4 bg-[#6554F5] hover:bg-[#5443E8] text-white text-xs font-semibold rounded-xl transition-all shadow-xs"
-                >
-                  Save
+                  + Create a section first
                 </button>
               </div>
+            ) : (
+              <div className="space-y-2 max-h-60 overflow-y-auto pr-1 mb-4">
+                {userSections.map((sec) => {
+                  const isChecked = manageSelectedSectionIds.includes(sec.id);
+                  return (
+                    <label
+                      key={sec.id}
+                      className={`flex items-center justify-between min-h-[44px] p-2.5 rounded-control border cursor-pointer transition-all ${
+                        isChecked
+                          ? 'bg-voco-accent-soft border-voco-accent-border text-voco-primary font-semibold'
+                          : 'bg-voco-surface border-voco-border text-voco-secondary'
+                      }`}
+                    >
+                      <span className="text-xs">{sec.name}</span>
+                      <input
+                        type="checkbox"
+                        checked={isChecked}
+                        onChange={() => handleToggleSectionForWord(sec.id)}
+                        className="w-4 h-4 rounded text-voco-accent accent-voco-accent"
+                      />
+                    </label>
+                  );
+                })}
+              </div>
+            )}
+
+            <div className="flex gap-2.5">
+              <button
+                type="button"
+                onClick={() => setManageSectionsWord(null)}
+                className="flex-1 min-h-[44px] py-2.5 px-4 border border-voco-border hover:bg-voco-hover text-voco-secondary text-xs font-semibold rounded-control transition-all cursor-pointer"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                onClick={handleSaveWordSections}
+                className="flex-1 min-h-[44px] py-2.5 px-4 bg-voco-accent hover:bg-voco-accent-hover text-voco-on-accent text-xs font-semibold rounded-control transition-all shadow-xs cursor-pointer"
+              >
+                Save
+              </button>
             </div>
-          </div>,
-          document.body
+          </>
         )}
+      </BottomSheet>
 
       {/* Batch Add to Section Modal */}
-      {showBatchAddModal &&
-        createPortal(
-          <div
-            role="dialog"
-            aria-modal="true"
-            className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-4 transition-colors overflow-hidden"
+      <BottomSheet
+        isOpen={showBatchAddModal}
+        onClose={() => setShowBatchAddModal(false)}
+        variant="dialog"
+        dialogCenteredMobile
+        maxWidthClass="max-w-sm"
+        title={`Add ${selectedIds.size} Words to Section`}
+        subtitle="Select target section:"
+        ariaLabel="Add words to section"
+      >
+        <div className="space-y-2 max-h-60 overflow-y-auto pr-1 mb-4">
+          {userSections.map((sec) => (
+            <label
+              key={sec.id}
+              className={`flex items-center justify-between min-h-[44px] p-2.5 rounded-control border cursor-pointer transition-all ${
+                batchTargetSectionId === sec.id
+                  ? 'bg-voco-accent-soft border-voco-accent-border text-voco-primary font-semibold'
+                  : 'bg-voco-surface border-voco-border text-voco-secondary'
+              }`}
+            >
+              <span className="text-xs">{sec.name}</span>
+              <input
+                type="radio"
+                name="batchSection"
+                checked={batchTargetSectionId === sec.id}
+                onChange={() => setBatchTargetSectionId(sec.id)}
+                className="w-4 h-4 text-voco-accent accent-voco-accent"
+              />
+            </label>
+          ))}
+        </div>
+
+        <div className="flex gap-2.5">
+          <button
+            type="button"
+            onClick={() => setShowBatchAddModal(false)}
+            className="flex-1 min-h-[44px] py-2.5 px-4 border border-voco-border hover:bg-voco-hover text-voco-secondary text-xs font-semibold rounded-control transition-all cursor-pointer"
           >
-            <div className="bg-white dark:bg-[#1B1D25] w-full max-w-sm rounded-2xl shadow-elevated border border-slate-200/90 dark:border-[#30333E] p-6 relative transition-colors animate-fade-in-up">
-              <h3 className="text-base font-bold text-slate-900 dark:text-zinc-100 mb-1">
-                Add {selectedIds.size} Words to Section
-              </h3>
-              <p className="text-xs text-slate-500 dark:text-zinc-400 mb-4">
-                Select target section:
-              </p>
-
-              <div className="space-y-2 max-h-60 overflow-y-auto pr-1 mb-4">
-                {userSections.map((sec) => (
-                  <label
-                    key={sec.id}
-                    className={`flex items-center justify-between p-2.5 rounded-xl border cursor-pointer transition-all ${
-                      batchTargetSectionId === sec.id
-                        ? 'bg-indigo-50/60 dark:bg-[#6554F5]/10 border-indigo-200 dark:border-[#6554F5]/30 text-indigo-950 dark:text-zinc-100 font-semibold'
-                        : 'bg-white dark:bg-[#181A22] border-slate-200 dark:border-zinc-800 text-slate-700 dark:text-zinc-300'
-                    }`}
-                  >
-                    <span className="text-xs">{sec.name}</span>
-                    <input
-                      type="radio"
-                      name="batchSection"
-                      checked={batchTargetSectionId === sec.id}
-                      onChange={() => setBatchTargetSectionId(sec.id)}
-                      className="w-4 h-4 text-[#6554F5] accent-[#6554F5]"
-                    />
-                  </label>
-                ))}
-              </div>
-
-              <div className="flex gap-2.5">
-                <button
-                  type="button"
-                  onClick={() => setShowBatchAddModal(false)}
-                  className="flex-1 py-2.5 px-4 border border-slate-200 dark:border-zinc-800 hover:bg-slate-50 dark:hover:bg-zinc-900 text-slate-700 dark:text-zinc-300 text-xs font-semibold rounded-xl transition-all"
-                >
-                  Cancel
-                </button>
-                <button
-                  type="button"
-                  onClick={handleConfirmBatchAdd}
-                  disabled={!batchTargetSectionId}
-                  className="flex-1 py-2.5 px-4 bg-[#6554F5] hover:bg-[#5443E8] disabled:opacity-40 text-white text-xs font-semibold rounded-xl transition-all shadow-xs"
-                >
-                  Add Words
-                </button>
-              </div>
-            </div>
-          </div>,
-          document.body
-        )}
-
-      {/* Delete Selected Confirmation Dialog — Fixed relative to mobile viewport via Portal */}
-      {showDeleteConfirm &&
-        createPortal(
-          <div
-            role="dialog"
-            aria-modal="true"
-            className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-4 transition-colors overflow-hidden"
+            Cancel
+          </button>
+          <button
+            type="button"
+            onClick={handleConfirmBatchAdd}
+            disabled={!batchTargetSectionId}
+            className="flex-1 min-h-[44px] py-2.5 px-4 bg-voco-accent hover:bg-voco-accent-hover disabled:opacity-40 text-voco-on-accent text-xs font-semibold rounded-control transition-all shadow-xs cursor-pointer"
           >
-            <div className="bg-white dark:bg-[#1B1D25] w-full max-w-sm rounded-2xl shadow-elevated border border-slate-200/90 dark:border-[#30333E] p-6 relative transition-colors text-center animate-fade-in-up">
-              <div className="w-12 h-12 rounded-full bg-rose-50 dark:bg-rose-950/40 text-rose-600 dark:text-rose-400 flex items-center justify-center mx-auto mb-3 border border-rose-200 dark:border-rose-900/40">
-                <AlertTriangle className="w-6 h-6" />
-              </div>
-              <h3 className="text-base font-bold text-slate-900 dark:text-zinc-100 mb-1.5">
-                Delete Selected Words?
-              </h3>
-              <p className="text-xs text-slate-500 dark:text-zinc-400 leading-relaxed mb-5">
-                Are you sure you want to delete <strong className="text-slate-800 dark:text-zinc-200">{selectedIds.size}</strong> saved {selectedIds.size === 1 ? 'word' : 'words'}? This action cannot be undone.
-              </p>
-              <div className="flex gap-2.5">
-                <button
-                  type="button"
-                  onClick={() => setShowDeleteConfirm(false)}
-                  disabled={isDeletingBatch}
-                  className="flex-1 py-2.5 px-4 border border-slate-200 dark:border-zinc-800 hover:bg-slate-50 dark:hover:bg-zinc-900 text-slate-700 dark:text-zinc-300 text-xs font-semibold rounded-xl transition-all"
-                >
-                  Cancel
-                </button>
-                <button
-                  type="button"
-                  onClick={handleConfirmBatchDelete}
-                  disabled={isDeletingBatch}
-                  className="flex-1 py-2.5 px-4 bg-rose-600 hover:bg-rose-700 active:bg-rose-800 text-white text-xs font-semibold rounded-xl transition-all shadow-xs"
-                >
-                  {isDeletingBatch ? 'Deleting...' : 'Delete'}
-                </button>
-              </div>
-            </div>
-          </div>,
-          document.body
-        )}
+            Add Words
+          </button>
+        </div>
+      </BottomSheet>
+
+      {/* Delete Selected Confirmation Dialog */}
+      <BottomSheet
+        isOpen={showDeleteConfirm}
+        onClose={() => {
+          if (!isDeletingBatch) setShowDeleteConfirm(false);
+        }}
+        closeDisabled={isDeletingBatch}
+        variant="dialog"
+        dialogCenteredMobile
+        maxWidthClass="max-w-sm"
+        showCloseButton={false}
+        ariaLabel="Delete Selected Words?"
+      >
+        <div className="text-center">
+          <div className="w-12 h-12 rounded-pill bg-voco-danger-soft text-voco-danger flex items-center justify-center mx-auto mb-3 border border-voco-danger/30">
+            <AlertTriangle className="w-6 h-6" />
+          </div>
+          <h3 className="text-base font-bold text-voco-primary mb-1.5">
+            Delete Selected Words?
+          </h3>
+          <p className="text-xs text-voco-secondary leading-relaxed mb-5">
+            Are you sure you want to delete <strong className="text-voco-primary">{selectedIds.size}</strong> saved {selectedIds.size === 1 ? 'word' : 'words'}? This action cannot be undone.
+          </p>
+          <div className="flex gap-2.5">
+            <button
+              type="button"
+              onClick={() => setShowDeleteConfirm(false)}
+              disabled={isDeletingBatch}
+              className="flex-1 min-h-[44px] py-2.5 px-4 border border-voco-border hover:bg-voco-hover text-voco-secondary text-xs font-semibold rounded-control transition-all cursor-pointer"
+            >
+              Cancel
+            </button>
+            <button
+              type="button"
+              onClick={handleConfirmBatchDelete}
+              disabled={isDeletingBatch}
+              className="flex-1 min-h-[44px] py-2.5 px-4 bg-voco-danger hover:opacity-90 text-voco-on-accent text-xs font-semibold rounded-control transition-all shadow-xs cursor-pointer disabled:opacity-50"
+            >
+              {isDeletingBatch ? 'Deleting...' : 'Delete'}
+            </button>
+          </div>
+        </div>
+      </BottomSheet>
     </div>
   );
 };

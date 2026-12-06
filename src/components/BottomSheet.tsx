@@ -1,32 +1,42 @@
 import React, { useEffect, useCallback, useRef } from 'react';
 import { createPortal } from 'react-dom';
 import { X } from 'lucide-react';
+import { acquireBodyScrollLock } from '../utils/scrollLock';
 
 export interface BottomSheetProps {
   isOpen: boolean;
   onClose: () => void;
   title?: React.ReactNode;
   subtitle?: React.ReactNode;
+  headerIcon?: React.ReactNode;
   children: React.ReactNode;
   showCloseButton?: boolean;
+  closeButtonAriaLabel?: string;
+  closeDisabled?: boolean;
+  closeOnBackdropClick?: boolean;
+  closeOnEscape?: boolean;
   showDragHandle?: boolean;
+  variant?: 'sheet' | 'dialog';
+  dialogCenteredMobile?: boolean;
   footer?: React.ReactNode;
   ariaLabel?: string;
+  rootTestId?: string;
   maxWidthClass?: string; // default 'max-w-md'
+  bodyClassName?: string;
   zIndexOverlay?: number; // default 60
   zIndexSheet?: number;   // default 70
 }
 
 /**
- * Universal, portal-rendered Bottom Sheet for mobile and tablet.
+ * Universal, portal-rendered Bottom Sheet and Centered Dialog for mobile and tablet.
  *
  * Guaranteed properties:
  * 1. Portaled into document.body so parent transforms/scroll/clips NEVER misplace it.
- * 2. Solid opaque background following theme variables with safe fallbacks.
- * 3. Smooth slide-up under 250ms with reduced-motion accessibility support.
- * 4. Android back button integration via popstate and escape key.
- * 5. Body scroll lock while open.
- * 6. Responsive max-height (85vh / 85dvh) with internal smooth scrolling.
+ * 2. Solid opaque background following theme + style variables with safe fallbacks.
+ * 3. Smooth transition with reduced-motion accessibility support.
+ * 4. Android back button integration via popstate and Escape key.
+ * 5. Body scroll lock and focus management while open.
+ * 6. Responsive max-height with internal smooth scrolling.
  * 7. Safe-area bottom padding for edge-to-edge mobile screens.
  */
 export const BottomSheet: React.FC<BottomSheetProps> = ({
@@ -34,30 +44,55 @@ export const BottomSheet: React.FC<BottomSheetProps> = ({
   onClose,
   title,
   subtitle,
+  headerIcon,
   children,
   showCloseButton = true,
+  closeButtonAriaLabel = 'Close',
+  closeDisabled = false,
+  closeOnBackdropClick = true,
+  closeOnEscape = true,
   showDragHandle = true,
+  variant = 'sheet',
+  dialogCenteredMobile = false,
   footer,
   ariaLabel,
+  rootTestId,
   maxWidthClass = 'max-w-md',
+  bodyClassName,
   zIndexOverlay = 60,
   zIndexSheet = 70,
 }) => {
   const onCloseRef = useRef(onClose);
   onCloseRef.current = onClose;
+  const closeOnEscapeRef = useRef(closeOnEscape);
+  closeOnEscapeRef.current = closeOnEscape;
+  const closeDisabledRef = useRef(closeDisabled);
+  closeDisabledRef.current = closeDisabled;
+  const panelRef = useRef<HTMLDivElement>(null);
+  const previousFocusRef = useRef<HTMLElement | null>(null);
 
-  // Lock body scroll and register back-button listener + hardware-back stack
+  // Lock body scroll, manage focus, and register back-button + Escape listeners
   useEffect(() => {
     if (!isOpen) return;
 
-    const previousOverflow = document.body.style.overflow;
-    document.body.style.overflow = 'hidden';
+    previousFocusRef.current =
+      document.activeElement instanceof HTMLElement ? document.activeElement : null;
 
-    // Track whether history was popped by user pressing back
+    const releaseScrollLock = acquireBodyScrollLock();
+
+    // Focus dialog container cleanly without causing viewport jump
+    requestAnimationFrame(() => {
+      try {
+        panelRef.current?.focus({ preventScroll: true });
+      } catch {}
+    });
+
     let poppedByBack = false;
 
     const closeTopHandler = () => {
-      onCloseRef.current();
+      if (!closeDisabledRef.current) {
+        onCloseRef.current();
+      }
     };
     const w = window as unknown as {
       __vocoSheetCloseStack?: Array<() => void>;
@@ -77,7 +112,6 @@ export const BottomSheet: React.FC<BottomSheetProps> = ({
       return false;
     };
 
-    // Preserve current history state and add vocoBottomSheet flag
     const currentState = window.history.state || {};
     try {
       window.history.pushState({ ...currentState, vocoBottomSheet: true }, '');
@@ -85,13 +119,21 @@ export const BottomSheet: React.FC<BottomSheetProps> = ({
       // History push might fail in isolated test environments
     }
 
+    const isTopSheet = () => {
+      const stack = w.__vocoSheetCloseStack;
+      return !stack || stack.length === 0 || stack[stack.length - 1] === closeTopHandler;
+    };
+
     const handlePopState = () => {
+      if (!isTopSheet()) return;
       poppedByBack = true;
-      onCloseRef.current();
+      if (!closeDisabledRef.current) {
+        onCloseRef.current();
+      }
     };
 
     const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
+      if (e.key === 'Escape' && isTopSheet() && closeOnEscapeRef.current && !closeDisabledRef.current) {
         onCloseRef.current();
       }
     };
@@ -100,7 +142,7 @@ export const BottomSheet: React.FC<BottomSheetProps> = ({
     window.addEventListener('keydown', handleKeyDown);
 
     return () => {
-      document.body.style.overflow = previousOverflow;
+      releaseScrollLock();
       window.removeEventListener('popstate', handlePopState);
       window.removeEventListener('keydown', handleKeyDown);
       if (w.__vocoSheetCloseStack) {
@@ -108,19 +150,28 @@ export const BottomSheet: React.FC<BottomSheetProps> = ({
         if (idx !== -1) w.__vocoSheetCloseStack.splice(idx, 1);
       }
       if (!poppedByBack && window.history.state?.vocoBottomSheet) {
-        try {
-          window.history.back();
-        } catch {}
+        setTimeout(() => {
+          if (window.history.state?.vocoBottomSheet) {
+            try {
+              window.history.back();
+            } catch {}
+          }
+        }, 0);
       }
+      try {
+        previousFocusRef.current?.focus?.();
+      } catch {}
     };
   }, [isOpen]);
 
   const handleBackdropClick = useCallback(
     (e: React.MouseEvent) => {
       e.stopPropagation();
-      onClose();
+      if (closeOnBackdropClick && !closeDisabled) {
+        onClose();
+      }
     },
-    [onClose]
+    [onClose, closeOnBackdropClick, closeDisabled]
   );
 
   const handleContentClick = useCallback((e: React.MouseEvent) => {
@@ -130,68 +181,91 @@ export const BottomSheet: React.FC<BottomSheetProps> = ({
   if (!isOpen) return null;
   if (typeof document === 'undefined') return null;
 
+  const isDialog = variant === 'dialog';
+  const showHandle = !isDialog && showDragHandle;
+
   const content = (
     <div
       role="dialog"
       aria-modal="true"
       aria-label={typeof title === 'string' ? title : ariaLabel || 'Bottom Sheet'}
+      data-testid={rootTestId}
       className="voco-bottom-sheet-root"
     >
       {/* ── Dim Overlay / Backdrop ── */}
       <div
-        className="fixed inset-0 bg-black/60 dark:bg-black/75 backdrop-blur-xs transition-opacity animate-sheet-backdrop"
+        className="fixed inset-0 backdrop-blur-xs transition-opacity animate-sheet-backdrop bg-voco-scrim"
         style={{ zIndex: zIndexOverlay }}
         onClick={handleBackdropClick}
       />
 
-      {/* ── Slide-up Sheet Container ── */}
+      {/* ── Sheet or Centered Dialog Container ── */}
       <div
-        className="fixed inset-x-0 bottom-0 flex justify-center pointer-events-none"
+        className={
+          isDialog
+            ? `fixed inset-0 flex ${
+                dialogCenteredMobile ? 'items-center p-4' : 'items-end sm:items-center p-0 sm:p-4'
+              } justify-center pointer-events-none`
+            : 'fixed inset-x-0 bottom-0 flex justify-center pointer-events-none'
+        }
         style={{ zIndex: zIndexSheet }}
       >
         <div
-          className={`w-full ${maxWidthClass} rounded-t-3xl shadow-2xl border-t border-x pointer-events-auto flex flex-col transition-transform animate-sheet-slide-up`}
+          ref={panelRef}
+          tabIndex={-1}
+          className={
+            isDialog
+              ? `w-full ${maxWidthClass} ${
+                  dialogCenteredMobile
+                    ? 'rounded-card border'
+                    : 'rounded-t-sheet sm:rounded-card border'
+                } border-voco-border bg-voco-card shadow-elevated pointer-events-auto flex flex-col overflow-hidden transition-transform animate-scale-in focus:outline-none`
+              : `w-full ${maxWidthClass} rounded-t-sheet shadow-elevated border-t border-x border-voco-border bg-voco-card pointer-events-auto flex flex-col transition-transform animate-sheet-slide-up focus:outline-none`
+          }
           style={{
-            backgroundColor: 'var(--voco-bg-card, #FFFFFF)',
-            borderColor: 'var(--voco-border, #CBD5E1)',
-            maxHeight: 'min(85dvh, 85vh)',
+            maxHeight: isDialog ? 'min(90dvh, 90vh)' : 'min(85dvh, 85vh)',
           }}
           onClick={handleContentClick}
         >
           {/* Drag Handle Bar */}
-          {showDragHandle && (
+          {showHandle && (
             <div className="pt-3 pb-1 flex justify-center shrink-0">
-              <div className="w-10 h-1.5 rounded-full bg-slate-300 dark:bg-zinc-700/90 shadow-2xs" />
+              <div className="w-10 h-1.5 rounded-pill bg-voco-border shadow-2xs" />
             </div>
           )}
 
           {/* Header Row */}
           {(title || showCloseButton) && (
-            <div className="px-5 pt-1.5 pb-3 flex items-start justify-between border-b border-slate-100 dark:border-[#2E3341] shrink-0">
-              <div className="min-w-0 pr-3">
-                {typeof title === 'string' ? (
-                  <h3
-                    className="text-sm sm:text-base font-bold truncate leading-tight"
-                    style={{ color: 'var(--voco-text-primary, #0F172A)' }}
-                  >
-                    {title}
-                  </h3>
-                ) : (
-                  title
-                )}
-                {subtitle && (
-                  <p className="text-xs text-slate-400 dark:text-zinc-400 mt-0.5 leading-snug">
-                    {subtitle}
-                  </p>
-                )}
+            <div
+              className={`px-5 ${
+                isDialog ? 'py-4' : 'pt-1.5 pb-3'
+              } flex items-center justify-between gap-3 border-b border-voco-border-subtle shrink-0`}
+            >
+              <div className="flex items-center gap-2.5 min-w-0 flex-1">
+                {headerIcon && <div className="shrink-0">{headerIcon}</div>}
+                <div className="min-w-0 flex-1">
+                  {typeof title === 'string' ? (
+                    <h3 className="text-sm sm:text-base font-bold font-display text-voco-primary truncate leading-tight">
+                      {title}
+                    </h3>
+                  ) : (
+                    title
+                  )}
+                  {subtitle && (
+                    <p className="text-xs text-voco-muted mt-0.5 leading-snug">
+                      {subtitle}
+                    </p>
+                  )}
+                </div>
               </div>
 
               {showCloseButton && (
                 <button
                   type="button"
+                  disabled={closeDisabled}
                   onClick={onClose}
-                  className="p-1.5 -mr-1.5 rounded-full text-slate-400 hover:text-slate-600 dark:hover:text-zinc-200 hover:bg-slate-100 dark:hover:bg-zinc-800 transition-colors cursor-pointer"
-                  aria-label="Close"
+                  className="min-w-[44px] min-h-[44px] -mr-2 rounded-control text-voco-muted hover:text-voco-primary hover:bg-voco-surface disabled:opacity-40 transition-colors cursor-pointer flex items-center justify-center shrink-0"
+                  aria-label={closeButtonAriaLabel}
                 >
                   <X className="w-4 h-4 sm:w-5 sm:h-5" />
                 </button>
@@ -200,17 +274,21 @@ export const BottomSheet: React.FC<BottomSheetProps> = ({
           )}
 
           {/* Internal Scrollable Body */}
-          <div className="px-5 py-4 overflow-y-auto overscroll-contain flex-1 text-xs space-y-3">
+          <div
+            className={
+              bodyClassName ||
+              `px-5 py-4 overflow-y-auto overscroll-contain flex-1 text-xs space-y-3`
+            }
+          >
             {children}
           </div>
 
           {/* Optional Footer with Safe-Bottom Padding */}
           {footer && (
             <div
-              className="p-4 pt-2 border-t border-slate-100 dark:border-[#2E3341] shrink-0"
+              className="p-4 pt-2 border-t border-voco-border-subtle bg-voco-card shrink-0"
               style={{
                 paddingBottom: 'max(1rem, env(safe-area-inset-bottom, 1rem))',
-                backgroundColor: 'var(--voco-bg-card, #FFFFFF)',
               }}
             >
               {footer}
@@ -221,7 +299,9 @@ export const BottomSheet: React.FC<BottomSheetProps> = ({
           {!footer && (
             <div
               style={{
-                height: 'max(1rem, env(safe-area-inset-bottom, 1rem))',
+                height: isDialog
+                  ? 'max(0.25rem, env(safe-area-inset-bottom, 0px))'
+                  : 'max(1rem, env(safe-area-inset-bottom, 1rem))',
               }}
             />
           )}

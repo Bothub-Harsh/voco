@@ -27,7 +27,7 @@ function normalizeMarkdownText(raw: string): string {
 function cleanStraySyntax(str: string): string {
   if (!str) return '';
   return str
-    .replace(/\*{2,}/g, '')
+    .replace(/\*+/g, '')
     .replace(/_{2,}/g, '')
     .replace(/\\/g, '');
 }
@@ -50,7 +50,7 @@ function highlightTargetInPlain(text: string, targetWord?: string, keyPrefix = '
   return parts.map((part, idx) => {
     if (part.toLowerCase() === targetWord.trim().toLowerCase()) {
       return (
-        <strong key={`${keyPrefix}-bold-${idx}`} className="font-bold text-slate-950 dark:text-white">
+        <strong key={`${keyPrefix}-bold-${idx}`} className="font-bold text-voco-primary">
           {part}
         </strong>
       );
@@ -119,7 +119,7 @@ export const FormattedMeaning: React.FC<FormattedMeaningProps> = ({ text, target
       elements.push(
         <strong
           key={`bold-${keyIdx++}`}
-          className="font-bold text-slate-950 dark:text-white"
+          className="font-bold text-voco-primary"
         >
           {cleanBold}
         </strong>

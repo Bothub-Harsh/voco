@@ -267,4 +267,42 @@ describe('Voco 8 Theme Customization System', () => {
       expect(attributes.get('data-theme')).toBe('amoled');
     });
   });
+
+  describe('6. Semantic Status & Contrast Tokens', () => {
+    it('defines all 11 semantic tokens on every theme and sets matching --voco-* CSS variables', () => {
+      const semanticKeys = [
+        'success',
+        'successSoft',
+        'danger',
+        'dangerSoft',
+        'warning',
+        'warningSoft',
+        'info',
+        'infoSoft',
+        'scrim',
+        'onAccent',
+        'borderStrong',
+      ] as const;
+
+      for (const theme of THEME_LIST) {
+        for (const key of semanticKeys) {
+          expect(typeof theme.colors[key]).toBe('string');
+          expect(theme.colors[key].trim().length).toBeGreaterThan(0);
+        }
+
+        applyTheme(theme.id);
+        expect(styleProps.get('--voco-success')).toBe(theme.colors.success);
+        expect(styleProps.get('--voco-success-soft')).toBe(theme.colors.successSoft);
+        expect(styleProps.get('--voco-danger')).toBe(theme.colors.danger);
+        expect(styleProps.get('--voco-danger-soft')).toBe(theme.colors.dangerSoft);
+        expect(styleProps.get('--voco-warning')).toBe(theme.colors.warning);
+        expect(styleProps.get('--voco-warning-soft')).toBe(theme.colors.warningSoft);
+        expect(styleProps.get('--voco-info')).toBe(theme.colors.info);
+        expect(styleProps.get('--voco-info-soft')).toBe(theme.colors.infoSoft);
+        expect(styleProps.get('--voco-scrim')).toBe(theme.colors.scrim);
+        expect(styleProps.get('--voco-on-accent')).toBe(theme.colors.onAccent);
+        expect(styleProps.get('--voco-border-strong')).toBe(theme.colors.borderStrong);
+      }
+    });
+  });
 });

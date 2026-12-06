@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect, useCallback, useRef } from 'react';
 import { createPortal } from 'react-dom';
 import {
   ArrowLeft,
@@ -13,6 +13,7 @@ import {
 } from 'lucide-react';
 import type { ActiveQuizSession } from '../types';
 import { speak, isTtsAvailable } from '../services/tts';
+import { acquireBodyScrollLock } from '../utils/scrollLock';
 import { FormattedMeaning } from './FormattedMeaning';
 
 export interface PracticeAllResult {
@@ -54,15 +55,30 @@ export const QuizScreen: React.FC<QuizScreenProps> = ({
   const [hasSubmitted, setHasSubmitted] = useState<boolean>(false);
   const [isSpeaking, setIsSpeaking] = useState(false);
   const ttsAvailable = isTtsAvailable();
+  const dialogRef = useRef<HTMLDivElement>(null);
 
-  // Prevent background scrolling while quiz modal is open
+  // Prevent background scrolling, focus dialog, & handle Escape while quiz modal is open
   useEffect(() => {
-    const originalOverflow = document.body.style.overflow;
-    document.body.style.overflow = 'hidden';
-    return () => {
-      document.body.style.overflow = originalOverflow;
+    const prevFocus =
+      document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    const releaseScrollLock = acquireBodyScrollLock();
+    requestAnimationFrame(() => {
+      try {
+        dialogRef.current?.focus({ preventScroll: true });
+      } catch {}
+    });
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onClose();
     };
-  }, []);
+    window.addEventListener('keydown', onKeyDown);
+    return () => {
+      releaseScrollLock();
+      window.removeEventListener('keydown', onKeyDown);
+      try {
+        prevFocus?.focus?.();
+      } catch {}
+    };
+  }, [onClose]);
 
   // Reset local selection state whenever a fresh quiz session is provided
   useEffect(() => {
@@ -109,36 +125,43 @@ export const QuizScreen: React.FC<QuizScreenProps> = ({
     const { correctCount, incorrectCount, total, score } = practiceAll.results;
 
     return createPortal(
-      <div className="fixed inset-0 z-50 bg-slate-900/60 dark:bg-black/85 backdrop-blur-sm flex items-center justify-center p-3.5 sm:p-6 overflow-y-auto safe-top safe-bottom transition-colors">
-        <div className="bg-white dark:bg-[#1B1D25] w-full max-w-md rounded-2xl sm:rounded-3xl shadow-2xl border border-slate-300 dark:border-[#3E4452] p-6 sm:p-8 text-center relative my-auto transition-colors animate-fade-in-up">
+      <div
+        ref={dialogRef}
+        tabIndex={-1}
+        role="dialog"
+        aria-modal="true"
+        aria-label="Practice Complete"
+        className="fixed inset-0 z-50 bg-voco-scrim backdrop-blur-sm flex items-center justify-center p-3.5 sm:p-6 overflow-y-auto safe-top safe-bottom transition-colors focus:outline-none"
+      >
+        <div className="bg-voco-card w-full max-w-md rounded-card sm:rounded-sheet shadow-elevated border border-voco-border p-6 sm:p-8 text-center relative my-auto transition-colors animate-fade-in-up">
           {/* Trophy Header */}
-          <div className="w-16 h-16 rounded-2xl bg-gradient-to-br from-amber-400 to-amber-500 text-white flex items-center justify-center mx-auto mb-4 shadow-lg shadow-amber-400/30">
+          <div className="w-16 h-16 rounded-card bg-voco-warning text-voco-on-accent flex items-center justify-center mx-auto mb-4 shadow-elevated">
             <Trophy className="w-8 h-8" />
           </div>
 
-          <h2 className="text-xl sm:text-2xl font-extrabold text-slate-900 dark:text-white tracking-tight mb-1">
+          <h2 className="text-xl sm:text-2xl font-extrabold font-display text-voco-primary tracking-tight mb-1">
             Practice Complete! 🎉
           </h2>
-          <p className="text-xs sm:text-sm text-slate-500 dark:text-[#A5A8B5] mb-5">
+          <p className="text-xs sm:text-sm text-voco-muted mb-5">
             You practiced all {total} saved {total === 1 ? 'word' : 'words'}.
           </p>
 
           {/* Score Card */}
-          <div className="bg-slate-50 dark:bg-[#15171E] border border-slate-300 dark:border-[#3E4452] rounded-2xl p-4 mb-5">
-            <div className="text-3xl font-black text-[#6554F5] dark:text-[#8875F5] mb-1">
+          <div className="bg-voco-surface border border-voco-border rounded-card p-4 mb-5">
+            <div className="text-3xl font-black text-voco-accent mb-1">
               {score}%
             </div>
-            <p className="text-xs font-semibold text-slate-600 dark:text-[#A5A8B5]">
+            <p className="text-xs font-semibold text-voco-muted">
               Overall Accuracy
             </p>
 
-            <div className="grid grid-cols-2 gap-3 mt-4 pt-3 border-t border-slate-200 dark:border-[#2E3341]">
-              <div className="p-2.5 rounded-xl bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-800/60 text-emerald-800 dark:text-[#28C995] flex items-center justify-center space-x-2">
-                <CheckCircle2 className="w-4 h-4 shrink-0 text-emerald-600 dark:text-[#28C995]" />
+            <div className="grid grid-cols-2 gap-3 mt-4 pt-3 border-t border-voco-border-subtle">
+              <div className="p-2.5 rounded-control bg-voco-success-soft border border-voco-success/35 text-voco-success flex items-center justify-center space-x-2">
+                <CheckCircle2 className="w-4 h-4 shrink-0 text-voco-success" />
                 <span className="text-xs font-bold">{correctCount} Correct</span>
               </div>
-              <div className="p-2.5 rounded-xl bg-rose-50 dark:bg-rose-950/40 border border-rose-200 dark:border-rose-800/60 text-rose-800 dark:text-rose-300 flex items-center justify-center space-x-2">
-                <XCircle className="w-4 h-4 shrink-0 text-rose-500 dark:text-rose-400" />
+              <div className="p-2.5 rounded-control bg-voco-danger-soft border border-voco-danger/35 text-voco-danger flex items-center justify-center space-x-2">
+                <XCircle className="w-4 h-4 shrink-0 text-voco-danger" />
                 <span className="text-xs font-bold">{incorrectCount} Incorrect</span>
               </div>
             </div>
@@ -150,7 +173,7 @@ export const QuizScreen: React.FC<QuizScreenProps> = ({
               <button
                 type="button"
                 onClick={practiceAll.onPracticeAgain}
-                className="flex-1 inline-flex items-center justify-center py-2.5 px-4 bg-[#6554F5] hover:bg-[#5243E4] active:bg-[#4334D0] text-white text-xs font-semibold rounded-xl transition-all shadow-xs hover:shadow-sm"
+                className="flex-1 min-h-[44px] inline-flex items-center justify-center py-2.5 px-4 bg-voco-accent hover:bg-voco-accent-hover text-voco-on-accent text-xs font-semibold rounded-control transition-all shadow-card"
               >
                 <RotateCcw className="w-3.5 h-3.5 mr-1.5" />
                 <span>Practice Again</span>
@@ -159,7 +182,7 @@ export const QuizScreen: React.FC<QuizScreenProps> = ({
             <button
               type="button"
               onClick={onClose}
-              className="flex-1 py-2.5 px-4 border border-slate-300 dark:border-[#3E4452] hover:bg-slate-50 dark:hover:bg-[#222530] text-slate-700 dark:text-[#F1F1F5] text-xs font-semibold rounded-xl transition-all shadow-xs"
+              className="flex-1 min-h-[44px] py-2.5 px-4 border border-voco-border hover:bg-voco-hover text-voco-primary text-xs font-semibold rounded-control transition-all shadow-card"
             >
               Done
             </button>
@@ -171,26 +194,33 @@ export const QuizScreen: React.FC<QuizScreenProps> = ({
   }
 
   return createPortal(
-    <div className="fixed inset-0 z-50 bg-slate-900/60 dark:bg-black/85 backdrop-blur-sm flex items-center justify-center p-3.5 sm:p-6 overflow-y-auto safe-top safe-bottom transition-colors">
-      <div className="bg-white dark:bg-[#1B1D25] w-full max-w-lg rounded-2xl sm:rounded-3xl shadow-2xl border border-slate-300 dark:border-[#3E4452] p-5 sm:p-7 relative my-auto transition-colors">
+    <div
+      ref={dialogRef}
+      tabIndex={-1}
+      role="dialog"
+      aria-modal="true"
+      aria-label="Practice Quiz"
+      className="fixed inset-0 z-50 bg-voco-scrim backdrop-blur-sm flex items-center justify-center p-3.5 sm:p-6 overflow-y-auto safe-top safe-bottom transition-colors focus:outline-none"
+    >
+      <div className="bg-voco-card w-full max-w-lg rounded-card sm:rounded-sheet shadow-elevated border border-voco-border p-5 sm:p-7 relative my-auto transition-colors">
         {/* Navigation & Header */}
         <div className="flex items-center justify-between mb-3 sm:mb-4">
           <button
             type="button"
             onClick={onClose}
-            className="inline-flex items-center text-xs font-semibold text-slate-500 dark:text-zinc-400 hover:text-slate-800 dark:hover:text-zinc-200 transition-colors p-1.5 -ml-1.5 rounded-lg hover:bg-slate-100 dark:hover:bg-zinc-900"
+            className="min-h-[44px] inline-flex items-center text-xs font-semibold text-voco-muted hover:text-voco-primary transition-colors px-2 -ml-2 rounded-control hover:bg-voco-surface"
           >
-            <ArrowLeft className="w-4 h-4 mr-1 text-slate-500 dark:text-zinc-400" />
+            <ArrowLeft className="w-4 h-4 mr-1" />
             <span>{practiceAll ? 'Exit' : 'Back'}</span>
           </button>
           {practiceAll ? (
-            <span className="text-[10px] font-bold uppercase tracking-wider text-indigo-700 dark:text-indigo-400 bg-indigo-50 dark:bg-indigo-950/60 px-2.5 py-1 rounded-full border border-indigo-100/90 dark:border-indigo-800/60 flex items-center gap-1">
-              <Sparkles className="w-3 h-3 text-indigo-500 dark:text-indigo-400" />
+            <span className="text-[10px] font-bold uppercase tracking-wider text-voco-accent bg-voco-accent-soft px-2.5 py-1 rounded-pill border border-voco-accent-border flex items-center gap-1">
+              <Sparkles className="w-3 h-3 text-voco-accent" />
               <span>Word {practiceAll.currentIndex + 1} of {practiceAll.totalWords}</span>
             </span>
           ) : (
-            <span className="text-[10px] font-bold uppercase tracking-wider text-indigo-700 dark:text-indigo-400 bg-indigo-50 dark:bg-indigo-950/60 px-2.5 py-1 rounded-full border border-indigo-100/90 dark:border-indigo-800/60 flex items-center gap-1">
-              <Sparkles className="w-3 h-3 text-indigo-500 dark:text-indigo-400" />
+            <span className="text-[10px] font-bold uppercase tracking-wider text-voco-accent bg-voco-accent-soft px-2.5 py-1 rounded-pill border border-voco-accent-border flex items-center gap-1">
+              <Sparkles className="w-3 h-3 text-voco-accent" />
               <span>Practice Quiz</span>
             </span>
           )}
@@ -198,9 +228,9 @@ export const QuizScreen: React.FC<QuizScreenProps> = ({
 
         {/* Progress Bar for Practice All Words */}
         {practiceAll && (
-          <div className="w-full bg-slate-100 dark:bg-[#15171E] h-1.5 rounded-full overflow-hidden mb-4 border border-slate-200 dark:border-[#2E3341]">
+          <div className="w-full bg-voco-surface h-1.5 rounded-pill overflow-hidden mb-4 border border-voco-border-subtle">
             <div
-              className="bg-[#6554F5] h-full transition-all duration-300 rounded-full"
+              className="bg-voco-accent h-full transition-all duration-300 rounded-pill"
               style={{
                 width: `${Math.round(((practiceAll.currentIndex + 1) / practiceAll.totalWords) * 100)}%`,
               }}
@@ -211,7 +241,7 @@ export const QuizScreen: React.FC<QuizScreenProps> = ({
         {/* Target Word */}
         <div className="text-center mb-5 sm:mb-6">
           <div className="inline-flex items-center justify-center space-x-2">
-            <h2 className="text-2xl sm:text-3xl font-extrabold text-slate-900 dark:text-white capitalize tracking-tight">
+            <h2 className="text-2xl sm:text-3xl font-extrabold font-display text-voco-primary capitalize tracking-tight">
               {quiz.word.replace(/\*+/g, '')}
             </h2>
             {ttsAvailable && (
@@ -219,10 +249,10 @@ export const QuizScreen: React.FC<QuizScreenProps> = ({
                 type="button"
                 onClick={handleSpeak}
                 disabled={isSpeaking}
-                className={`p-1.5 rounded-full transition-colors shrink-0 ${
+                className={`min-w-[44px] min-h-[44px] inline-flex items-center justify-center rounded-pill transition-colors shrink-0 ${
                   isSpeaking
-                    ? 'text-[#6554F5] bg-indigo-50 dark:bg-[#6554F5]/15 animate-pulse'
-                    : 'text-slate-400 dark:text-zinc-500 hover:text-indigo-600 dark:hover:text-indigo-400 hover:bg-indigo-50 dark:hover:bg-zinc-900'
+                    ? 'text-voco-accent bg-voco-accent-soft animate-pulse'
+                    : 'text-voco-muted hover:text-voco-accent hover:bg-voco-accent-soft'
                 }`}
                 title={isSpeaking ? 'Speaking…' : 'Pronounce word'}
                 aria-label="Pronounce word"
@@ -231,7 +261,7 @@ export const QuizScreen: React.FC<QuizScreenProps> = ({
               </button>
             )}
           </div>
-          <p className="text-xs sm:text-sm text-slate-500 dark:text-zinc-400 font-medium mt-1">
+          <p className="text-xs sm:text-sm text-voco-muted font-medium mt-1">
             Choose the meaning that best describes this word:
           </p>
         </div>
@@ -243,24 +273,24 @@ export const QuizScreen: React.FC<QuizScreenProps> = ({
             const isSelected = selectedIndex === index;
             const isThisOptionCorrect = index === quiz.correctIndex;
 
-            let cardClasses = 'border-slate-300 dark:border-[#3E4452] bg-white dark:bg-[#15171E] hover:border-slate-400 dark:hover:border-[#4F5568] hover:bg-slate-50 dark:hover:bg-[#252834] text-slate-800 dark:text-[#F1F1F5] shadow-xs';
-            let badgeClasses = 'bg-slate-100 dark:bg-[#252834] text-slate-700 dark:text-[#C8CADB] border border-slate-300 dark:border-[#3E4452]';
+            let cardClasses = 'border-voco-border bg-voco-card hover:border-voco-border-strong hover:bg-voco-surface text-voco-primary shadow-card';
+            let badgeClasses = 'bg-voco-surface text-voco-secondary border border-voco-border';
 
             if (!hasSubmitted) {
               if (isSelected) {
-                cardClasses = 'border-[#6554F5] dark:border-[#8875F5] bg-indigo-50/70 dark:bg-[#2A2E3D] text-indigo-950 dark:text-white ring-2 ring-[#6554F5]/30 shadow-xs font-semibold';
-                badgeClasses = 'bg-[#6554F5] dark:bg-[#8875F5] text-white shadow-xs border-[#6554F5]';
+                cardClasses = 'border-voco-accent bg-voco-accent-soft text-voco-primary ring-2 ring-voco-accent-border shadow-card font-semibold';
+                badgeClasses = 'bg-voco-accent text-voco-on-accent shadow-card border-voco-accent';
               }
             } else {
               if (isThisOptionCorrect) {
-                cardClasses = 'border-[#28C995] bg-emerald-50/80 dark:bg-emerald-950/50 text-emerald-950 dark:text-[#28C995] ring-2 ring-[#28C995]/30 font-semibold';
-                badgeClasses = 'bg-[#28C995] text-white border-[#28C995]';
+                cardClasses = 'border-voco-success bg-voco-success-soft text-voco-success ring-2 ring-voco-success/30 font-semibold';
+                badgeClasses = 'bg-voco-success text-voco-on-accent border-voco-success';
               } else if (isSelected && !isThisOptionCorrect) {
-                cardClasses = 'border-rose-400 bg-rose-50/80 dark:bg-rose-950/50 text-rose-950 dark:text-rose-200 ring-2 ring-rose-400/20';
-                badgeClasses = 'bg-rose-500 text-white border-rose-500';
+                cardClasses = 'border-voco-danger bg-voco-danger-soft text-voco-danger ring-2 ring-voco-danger/20';
+                badgeClasses = 'bg-voco-danger text-voco-on-accent border-voco-danger';
               } else {
-                cardClasses = 'border-slate-100 dark:border-zinc-850 bg-slate-50/40 dark:bg-zinc-900/30 text-slate-400 dark:text-zinc-600 opacity-60';
-                badgeClasses = 'bg-slate-200 dark:bg-zinc-800 text-slate-400 dark:text-zinc-500 border-transparent';
+                cardClasses = 'border-voco-border-subtle bg-voco-surface/40 text-voco-muted opacity-60';
+                badgeClasses = 'bg-voco-surface text-voco-muted border-transparent';
               }
             }
 
@@ -270,10 +300,10 @@ export const QuizScreen: React.FC<QuizScreenProps> = ({
                 type="button"
                 onClick={() => handleSelectOption(index)}
                 disabled={hasSubmitted}
-                className={`w-full text-left p-3 sm:p-3.5 rounded-xl sm:rounded-2xl border transition-all flex items-center space-x-3 focus:outline-none min-h-[56px] sm:min-h-[60px] ${cardClasses}`}
+                className={`w-full text-left p-3 sm:p-3.5 rounded-control sm:rounded-card border transition-all flex items-center space-x-3 focus:outline-none min-h-[56px] sm:min-h-[60px] ${cardClasses}`}
               >
                 <span
-                  className={`w-7 h-7 sm:w-8 sm:h-8 rounded-lg flex items-center justify-center font-bold text-xs shrink-0 transition-colors ${badgeClasses}`}
+                  className={`w-7 h-7 sm:w-8 sm:h-8 rounded-control flex items-center justify-center font-bold text-xs shrink-0 transition-colors ${badgeClasses}`}
                 >
                   {letter}
                 </span>
@@ -282,10 +312,10 @@ export const QuizScreen: React.FC<QuizScreenProps> = ({
                 </span>
 
                 {hasSubmitted && isThisOptionCorrect && (
-                  <CheckCircle2 className="w-5 h-5 text-emerald-600 dark:text-emerald-400 shrink-0 self-center" />
+                  <CheckCircle2 className="w-5 h-5 text-voco-success shrink-0 self-center" />
                 )}
                 {hasSubmitted && isSelected && !isThisOptionCorrect && (
-                  <XCircle className="w-5 h-5 text-rose-500 dark:text-rose-400 shrink-0 self-center" />
+                  <XCircle className="w-5 h-5 text-voco-danger shrink-0 self-center" />
                 )}
               </button>
             );
@@ -298,7 +328,7 @@ export const QuizScreen: React.FC<QuizScreenProps> = ({
             type="button"
             onClick={handleCheckAnswer}
             disabled={selectedIndex === null}
-            className="w-full py-3 px-6 rounded-xl bg-[#6554F5] hover:bg-[#5243E4] active:bg-[#4334D0] disabled:bg-slate-200 disabled:dark:bg-zinc-800 disabled:text-slate-400 disabled:dark:text-zinc-600 disabled:cursor-not-allowed text-white font-bold text-sm transition-all shadow-xs hover:shadow-sm focus:outline-none focus:ring-4 focus:ring-[#6554F5]/20"
+            className="w-full min-h-[44px] py-3 px-6 rounded-control bg-voco-accent hover:bg-voco-accent-hover disabled:bg-voco-surface disabled:text-voco-muted disabled:border disabled:border-voco-border disabled:cursor-not-allowed text-voco-on-accent font-bold text-sm transition-all shadow-card focus:outline-none focus:ring-4 focus:ring-voco-accent-border"
           >
             {selectedIndex === null ? 'Select an Answer' : 'Check Answer'}
           </button>
@@ -306,16 +336,19 @@ export const QuizScreen: React.FC<QuizScreenProps> = ({
           <div className="space-y-3.5 animate-fade-in-up">
             {isCorrect ? (
               /* ── Correct Answer Feedback ── */
-              <div className="p-3.5 sm:p-4 rounded-xl border bg-emerald-50/90 dark:bg-emerald-950/40 border-emerald-300 dark:border-emerald-700 text-emerald-950 dark:text-[#28C995] shadow-xs">
-                <div className="flex items-center space-x-1.5 mb-2 text-emerald-700 dark:text-[#28C995] font-bold text-sm sm:text-base">
-                  <CheckCircle2 className="w-5 h-5 text-emerald-600 dark:text-[#28C995]" />
+              <div className="p-3.5 sm:p-4 rounded-control border bg-voco-success-soft border-voco-success/40 text-voco-primary shadow-card">
+                <div className="flex items-center space-x-1.5 mb-2 text-voco-success font-bold text-sm sm:text-base">
+                  <CheckCircle2 className="w-5 h-5 text-voco-success" />
                   <span>Brilliant! That&apos;s correct.</span>
                 </div>
-                <div className="text-xs text-emerald-800/90 dark:text-emerald-300 leading-relaxed">
+                <div className="text-xs text-voco-primary leading-relaxed">
                   <FormattedMeaning text={quiz.meaning} />
                 </div>
                 {quiz.hindiMeaning && (
-                  <div className="text-xs text-emerald-700/80 dark:text-emerald-400 leading-relaxed mt-1.5 font-medium flex items-start gap-1">
+                  <div
+                    lang="hi"
+                    className="text-xs font-hindi text-voco-secondary leading-relaxed mt-1.5 font-medium flex items-start gap-1"
+                  >
                     <span>🇮🇳</span>
                     <FormattedMeaning text={quiz.hindiMeaning} />
                   </div>
@@ -323,32 +356,35 @@ export const QuizScreen: React.FC<QuizScreenProps> = ({
               </div>
             ) : (
               /* ── Incorrect Answer Feedback ── */
-              <div className="rounded-xl border border-rose-300 dark:border-rose-700 overflow-hidden shadow-xs">
+              <div className="rounded-control border border-voco-danger/40 overflow-hidden shadow-card">
                 {/* Wrong-answer header */}
-                <div className="bg-rose-50 dark:bg-rose-950/60 px-3.5 py-2.5 flex items-center space-x-1.5 border-b border-rose-200 dark:border-rose-800">
-                  <XCircle className="w-4 h-4 text-rose-500 dark:text-rose-400 shrink-0" />
-                  <span className="text-xs font-bold text-rose-700 dark:text-rose-300">Not quite — here&apos;s the correct answer</span>
+                <div className="bg-voco-danger-soft px-3.5 py-2.5 flex items-center space-x-1.5 border-b border-voco-danger/30">
+                  <XCircle className="w-4 h-4 text-voco-danger shrink-0" />
+                  <span className="text-xs font-bold text-voco-danger">Not quite — here&apos;s the correct answer</span>
                 </div>
 
                 {/* Correct answer body */}
-                <div className="bg-white dark:bg-[#15171E] px-3.5 py-3 space-y-2.5">
+                <div className="bg-voco-surface px-3.5 py-3 space-y-2.5">
                   {/* Correct Answer heading + meaning */}
                   <div>
-                    <p className="text-[10px] font-bold uppercase tracking-wider text-slate-500 dark:text-[#A5A8B5] mb-1">
+                    <p className="text-[10px] font-bold uppercase tracking-wider text-voco-muted mb-1">
                       Correct Answer
                     </p>
-                    <div className="text-sm font-semibold text-slate-800 dark:text-[#F1F1F5] leading-relaxed">
+                    <div className="text-sm font-semibold text-voco-primary leading-relaxed">
                       <FormattedMeaning text={quiz.meaning} />
                     </div>
                   </div>
 
                   {/* Hindi meaning */}
                   {quiz.hindiMeaning && (
-                    <div className="pt-2 border-t border-slate-200 dark:border-[#2E3341]">
-                      <p className="text-[10px] font-bold uppercase tracking-wider text-slate-500 dark:text-[#A5A8B5] mb-1">
+                    <div className="pt-2 border-t border-voco-border-subtle">
+                      <p className="text-[10px] font-bold uppercase tracking-wider text-voco-muted mb-1">
                         Hindi Meaning
                       </p>
-                      <div className="text-sm text-slate-600 dark:text-[#A5A8B5] leading-relaxed flex items-start gap-1">
+                      <div
+                        lang="hi"
+                        className="text-sm font-hindi text-voco-secondary leading-relaxed flex items-start gap-1"
+                      >
                         <span>🇮🇳</span>
                         <FormattedMeaning text={quiz.hindiMeaning} />
                       </div>
@@ -360,16 +396,19 @@ export const QuizScreen: React.FC<QuizScreenProps> = ({
 
             {/* Example sentence */}
             {quiz.example && (
-              <div className="bg-slate-50/90 dark:bg-[#15171E] rounded-xl p-3 sm:p-3.5 border border-slate-300 dark:border-[#3E4452]">
-                <p className="text-[10px] font-bold uppercase tracking-wider text-slate-500 dark:text-[#A5A8B5] mb-1 flex items-center gap-1">
-                  <BookOpen className="w-3 h-3 text-[#8875F5]" />
+              <div className="bg-voco-surface rounded-control p-3 sm:p-3.5 border border-voco-border">
+                <p className="text-[10px] font-bold uppercase tracking-wider text-voco-muted mb-1 flex items-center gap-1">
+                  <BookOpen className="w-3 h-3 text-voco-accent" />
                   <span>Example in context</span>
                 </p>
-                <div className="text-xs sm:text-sm text-slate-700 dark:text-[#F1F1F5] italic leading-relaxed">
+                <div className="text-xs sm:text-sm text-voco-primary italic leading-relaxed">
                   &ldquo;<FormattedMeaning text={quiz.example} />&rdquo;
                 </div>
                 {quiz.hindiExample && !isCorrect && (
-                  <div className="text-xs text-slate-500 dark:text-[#A5A8B5] italic leading-relaxed mt-1.5">
+                  <div
+                    lang="hi"
+                    className="text-xs font-hindi text-voco-muted italic leading-relaxed mt-1.5"
+                  >
                     &ldquo;<FormattedMeaning text={quiz.hindiExample} />&rdquo;
                   </div>
                 )}
@@ -381,9 +420,9 @@ export const QuizScreen: React.FC<QuizScreenProps> = ({
               <button
                 type="button"
                 onClick={handleTryAgain}
-                className="flex-1 inline-flex items-center justify-center py-2.5 px-4 border border-slate-300 dark:border-[#3E4452] hover:bg-slate-50 dark:hover:bg-[#222530] text-slate-700 dark:text-[#F1F1F5] text-xs font-semibold rounded-xl transition-all shadow-xs"
+                className="flex-1 min-h-[44px] inline-flex items-center justify-center py-2.5 px-4 border border-voco-border hover:bg-voco-hover text-voco-primary text-xs font-semibold rounded-control transition-all shadow-card"
               >
-                <RotateCcw className="w-3.5 h-3.5 mr-1.5 text-slate-500 dark:text-zinc-400" />
+                <RotateCcw className="w-3.5 h-3.5 mr-1.5 text-voco-muted" />
                 <span>Try Again</span>
               </button>
 
@@ -391,7 +430,7 @@ export const QuizScreen: React.FC<QuizScreenProps> = ({
                 <button
                   type="button"
                   onClick={practiceAll.onNextWord}
-                  className="flex-1 inline-flex items-center justify-center py-2.5 px-4 bg-[#6554F5] hover:bg-[#5243E4] active:bg-[#4334D0] text-white text-xs font-semibold rounded-xl transition-all shadow-xs hover:shadow-sm space-x-1.5"
+                  className="flex-1 min-h-[44px] inline-flex items-center justify-center py-2.5 px-4 bg-voco-accent hover:bg-voco-accent-hover text-voco-on-accent text-xs font-semibold rounded-control transition-all shadow-card space-x-1.5"
                 >
                   <span>
                     {practiceAll.currentIndex < practiceAll.totalWords - 1 ? 'Next Word' : 'See Results'}
@@ -402,7 +441,7 @@ export const QuizScreen: React.FC<QuizScreenProps> = ({
                 <button
                   type="button"
                   onClick={notificationQueue.onNext}
-                  className="flex-1 inline-flex items-center justify-center py-2.5 px-4 bg-[#6554F5] hover:bg-[#5243E4] active:bg-[#4334D0] text-white text-xs font-semibold rounded-xl transition-all shadow-xs hover:shadow-sm space-x-1.5"
+                  className="flex-1 min-h-[44px] inline-flex items-center justify-center py-2.5 px-4 bg-voco-accent hover:bg-voco-accent-hover text-voco-on-accent text-xs font-semibold rounded-control transition-all shadow-card space-x-1.5"
                 >
                   <span>Next</span>
                   <ArrowRight className="w-3.5 h-3.5" />
@@ -411,7 +450,7 @@ export const QuizScreen: React.FC<QuizScreenProps> = ({
                 <button
                   type="button"
                   onClick={onClose}
-                  className="flex-1 py-2.5 px-4 bg-[#6554F5] hover:bg-[#5243E4] active:bg-[#4334D0] text-white text-xs font-semibold rounded-xl transition-all shadow-xs hover:shadow-sm"
+                  className="flex-1 min-h-[44px] py-2.5 px-4 bg-voco-accent hover:bg-voco-accent-hover text-voco-on-accent text-xs font-semibold rounded-control transition-all shadow-card"
                 >
                   Done
                 </button>

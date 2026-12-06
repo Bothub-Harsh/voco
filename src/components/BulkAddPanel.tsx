@@ -33,36 +33,31 @@ interface BulkRunSummary {
 
 const ERROR_BADGE_MAP: Record<
   GenerationErrorType,
-  { label: string; bgClass: string; textClass: string; Icon: React.ElementType }
+  { label: string; badgeClass: string; Icon: React.ElementType }
 > = {
   RATE_LIMIT: {
     label: 'Rate Limit',
-    bgClass: 'bg-amber-500/15 border-amber-500/30',
-    textClass: 'text-amber-500',
+    badgeClass: 'bg-voco-warning-soft border-voco-warning/30 text-voco-warning',
     Icon: Clock,
   },
   SERVER_ERROR: {
     label: 'Server Error',
-    bgClass: 'bg-rose-500/15 border-rose-500/30',
-    textClass: 'text-rose-500',
+    badgeClass: 'bg-voco-danger-soft border-voco-danger/30 text-voco-danger',
     Icon: AlertCircle,
   },
   NETWORK_FAILURE: {
     label: 'Network / Timeout',
-    bgClass: 'bg-orange-500/15 border-orange-500/30',
-    textClass: 'text-orange-500',
+    badgeClass: 'bg-voco-warning-soft border-voco-warning/30 text-voco-warning',
     Icon: WifiOff,
   },
   MALFORMED_JSON: {
     label: 'Bad Format',
-    bgClass: 'bg-purple-500/15 border-purple-500/30',
-    textClass: 'text-purple-500',
+    badgeClass: 'bg-voco-accent-soft border-voco-accent-border text-voco-accent',
     Icon: AlertTriangle,
   },
   MISSING_FIELDS: {
     label: 'Incomplete Data',
-    bgClass: 'bg-sky-500/15 border-sky-500/30',
-    textClass: 'text-sky-500',
+    badgeClass: 'bg-voco-info-soft border-voco-info/30 text-voco-info',
     Icon: XCircle,
   },
 };
@@ -414,16 +409,16 @@ export const BulkAddPanel: React.FC<BulkAddPanelProps> = ({
         <div className="flex items-center justify-between gap-2">
           <label
             htmlFor={`bulk-words-input-${variant}`}
-            className="text-[12px] font-semibold uppercase tracking-wider text-[var(--voco-text-muted)]"
+            className="text-[12px] font-semibold uppercase tracking-wider text-voco-muted"
           >
             Words List
           </label>
           <span
             data-testid="bulk-word-count"
-            className={`text-[12px] font-semibold px-2.5 py-0.5 rounded-full border ${
+            className={`text-[12px] font-semibold px-2.5 py-0.5 rounded-pill border ${
               parsed.exceedsLimit
-                ? 'bg-rose-500/15 text-rose-500 border-rose-500/30'
-                : 'bg-[var(--voco-bg-surface)] text-[var(--voco-text-secondary)] border-[var(--voco-border-subtle)]'
+                ? 'bg-voco-danger-soft text-voco-danger border-voco-danger/30'
+                : 'bg-voco-surface text-voco-secondary border-voco-border-subtle'
             }`}
           >
             {wordCountLabel}
@@ -441,14 +436,14 @@ export const BulkAddPanel: React.FC<BulkAddPanelProps> = ({
           }}
           placeholder="One word per line or comma-separated (up to 100 words at a time)..."
           data-testid="bulk-words-textarea"
-          className="w-full px-3.5 py-3 rounded-xl border border-[var(--voco-border)] bg-[var(--voco-bg-surface)] text-[15px] text-[var(--voco-text-primary)] placeholder-[var(--voco-text-muted)] font-medium leading-relaxed resize-y focus:outline-none focus:border-[var(--voco-accent)] disabled:opacity-60"
+          className="w-full px-3.5 py-3 rounded-control border border-voco-border bg-voco-surface text-[15px] text-voco-primary placeholder:text-voco-muted font-medium leading-relaxed resize-y focus:outline-none focus:border-voco-accent disabled:opacity-60"
         />
 
         {/* Dedup notice */}
         {parsed.duplicateCount > 0 && (
           <p
             data-testid="bulk-dedup-notice"
-            className="text-[12px] font-medium text-[var(--voco-text-muted)]"
+            className="text-[12px] font-medium text-voco-muted"
           >
             Ignored {parsed.duplicateCount} duplicate{' '}
             {parsed.duplicateCount === 1 ? 'entry' : 'entries'} in your list.
@@ -461,7 +456,7 @@ export const BulkAddPanel: React.FC<BulkAddPanelProps> = ({
         <div
           role="alert"
           data-testid="bulk-invalid-alert"
-          className="p-3 rounded-xl border border-rose-500/35 bg-rose-500/10 flex items-start gap-2.5 text-[13px] text-rose-500"
+          className="p-3 rounded-control border border-voco-danger/35 bg-voco-danger-soft flex items-start gap-2.5 text-[13px] text-voco-danger"
         >
           <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
           <div className="min-w-0 flex-1 space-y-1">
@@ -483,7 +478,7 @@ export const BulkAddPanel: React.FC<BulkAddPanelProps> = ({
         <div
           role="alert"
           data-testid="bulk-limit-alert"
-          className="p-3 rounded-xl border border-rose-500/35 bg-rose-500/10 flex items-start gap-2.5 text-[13px] text-rose-500"
+          className="p-3 rounded-control border border-voco-danger/35 bg-voco-danger-soft flex items-start gap-2.5 text-[13px] text-voco-danger"
         >
           <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
           <p className="font-medium">
@@ -497,7 +492,7 @@ export const BulkAddPanel: React.FC<BulkAddPanelProps> = ({
       {bannerError && (
         <div
           role="alert"
-          className="p-3 rounded-xl border border-rose-500/35 bg-rose-500/10 flex items-start gap-2.5 text-[13px] text-rose-500"
+          className="p-3 rounded-control border border-voco-danger/35 bg-voco-danger-soft flex items-start gap-2.5 text-[13px] text-voco-danger"
         >
           <WifiOff className="w-4 h-4 shrink-0 mt-0.5" />
           <p className="font-medium">{bannerError}</p>
@@ -509,28 +504,28 @@ export const BulkAddPanel: React.FC<BulkAddPanelProps> = ({
         <div
           role="status"
           data-testid="bulk-progress-card"
-          className="p-3.5 rounded-xl border border-[var(--voco-accent-border)] bg-[var(--voco-accent-soft)] space-y-2.5"
+          className="p-3.5 rounded-control border border-voco-accent-border bg-voco-accent-soft space-y-2.5"
         >
-          <div className="flex items-center justify-between gap-2 text-[13px] font-semibold text-[var(--voco-text-primary)]">
+          <div className="flex items-center justify-between gap-2 text-[13px] font-semibold text-voco-primary">
             <span className="flex items-center gap-2">
-              <Loader2 className="w-4 h-4 animate-spin text-[var(--voco-accent)] shrink-0" />
+              <Loader2 className="w-4 h-4 animate-spin text-voco-accent shrink-0" />
               {progressTotal > 0
                 ? `Adding ${Math.min(progressProcessed + 1, progressTotal)} of ${progressTotal}...`
                 : 'Checking saved words...'}
             </span>
-            <span className="text-[12px] text-[var(--voco-accent)]">{progressPercent}%</span>
+            <span className="text-[12px] text-voco-accent">{progressPercent}%</span>
           </div>
 
-          <div className="w-full h-2 rounded-full overflow-hidden bg-[var(--voco-bg-card)] border border-[var(--voco-border-subtle)]">
+          <div className="w-full h-2 rounded-pill overflow-hidden bg-voco-card border border-voco-border-subtle">
             <div
-              className="h-full bg-[var(--voco-accent)] transition-all duration-300"
+              className="h-full bg-voco-accent transition-all duration-300"
               style={{ width: `${Math.max(4, progressPercent)}%` }}
             />
           </div>
 
           <p
             className={`text-[12px] font-medium ${
-              statusNotice.tone === 'warning' ? 'text-amber-600 dark:text-amber-400' : 'text-[var(--voco-text-secondary)]'
+              statusNotice.tone === 'warning' ? 'text-voco-warning' : 'text-voco-secondary'
             }`}
           >
             {statusNotice.text}
@@ -542,13 +537,13 @@ export const BulkAddPanel: React.FC<BulkAddPanelProps> = ({
       {summary && !isRunning && (
         <div
           data-testid="bulk-summary-card"
-          className="p-3.5 rounded-xl border border-[var(--voco-border)] bg-[var(--voco-bg-surface)] space-y-2"
+          className="p-3.5 rounded-control border border-voco-border bg-voco-surface space-y-2"
         >
-          <div className="flex items-center gap-2 text-[14px] font-semibold text-[var(--voco-text-primary)]">
+          <div className="flex items-center gap-2 text-[14px] font-semibold text-voco-primary">
             {summary.failedCount === 0 && !summary.stoppedEarly ? (
-              <CheckCircle2 className="w-4 h-4 text-emerald-500 shrink-0" />
+              <CheckCircle2 className="w-4 h-4 text-voco-success shrink-0" />
             ) : (
-              <FolderCheck className="w-4 h-4 text-[var(--voco-accent)] shrink-0" />
+              <FolderCheck className="w-4 h-4 text-voco-accent shrink-0" />
             )}
             <span>
               {summary.stoppedEarly
@@ -557,7 +552,7 @@ export const BulkAddPanel: React.FC<BulkAddPanelProps> = ({
             </span>
           </div>
 
-          <ul className="text-[13px] text-[var(--voco-text-secondary)] space-y-1">
+          <ul className="text-[13px] text-voco-secondary space-y-1">
             {summary.savedNewCount > 0 && (
               <li>
                 Saved {summary.savedNewCount} new{' '}
@@ -579,7 +574,7 @@ export const BulkAddPanel: React.FC<BulkAddPanelProps> = ({
               </li>
             )}
             {summary.failedCount > 0 && (
-              <li className="text-rose-500 font-medium">
+              <li className="text-voco-danger font-medium">
                 {summary.failedCount} {summary.failedCount === 1 ? 'word' : 'words'} failed and kept
                 in the box above so you can retry.
               </li>
@@ -598,18 +593,18 @@ export const BulkAddPanel: React.FC<BulkAddPanelProps> = ({
               return (
                 <div
                   key={`${item.word}-${idx}`}
-                  className="p-2.5 rounded-xl border border-[var(--voco-border-subtle)] bg-[var(--voco-bg-surface)] flex items-start justify-between gap-2.5"
+                  className="p-2.5 rounded-control border border-voco-border-subtle bg-voco-surface flex items-start justify-between gap-2.5"
                 >
                   <div className="min-w-0 flex-1">
-                    <p className="text-[13px] font-semibold text-[var(--voco-text-primary)] truncate">
+                    <p className="text-[13px] font-semibold text-voco-primary truncate">
                       {item.word}
                     </p>
-                    <p className="text-[12px] text-[var(--voco-text-muted)] break-words">
+                    <p className="text-[12px] text-voco-muted break-words">
                       {item.reason}
                     </p>
                   </div>
                   <span
-                    className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-semibold border shrink-0 ${cfg.bgClass} ${cfg.textClass}`}
+                    className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-pill text-[11px] font-semibold border shrink-0 ${cfg.badgeClass}`}
                   >
                     <Icon className="w-3 h-3" />
                     {cfg.label}
@@ -628,7 +623,7 @@ export const BulkAddPanel: React.FC<BulkAddPanelProps> = ({
             type="button"
             onClick={handleStop}
             data-testid="bulk-stop-button"
-            className="flex-1 min-h-[46px] px-4 py-2.5 rounded-xl font-semibold text-[14px] bg-rose-600 hover:bg-rose-700 text-white flex items-center justify-center gap-2 transition-colors"
+            className="flex-1 min-h-[46px] px-4 py-2.5 rounded-control font-semibold text-[14px] bg-voco-danger hover:opacity-90 text-voco-on-accent flex items-center justify-center gap-2 transition-colors"
           >
             <Square className="w-4 h-4 fill-current" />
             Stop
@@ -640,7 +635,7 @@ export const BulkAddPanel: React.FC<BulkAddPanelProps> = ({
                 type="button"
                 onClick={onCancelModal}
                 data-testid="bulk-modal-cancel"
-                className="min-h-[46px] px-4 py-2.5 rounded-xl font-semibold text-[14px] border border-[var(--voco-border)] bg-[var(--voco-bg-surface)] hover:bg-[var(--voco-bg-surface-hover)] text-[var(--voco-text-secondary)] transition-colors"
+                className="min-h-[46px] px-4 py-2.5 rounded-control font-semibold text-[14px] border border-voco-border bg-voco-surface hover:bg-voco-hover text-voco-secondary transition-colors"
               >
                 Close
               </button>
@@ -651,7 +646,7 @@ export const BulkAddPanel: React.FC<BulkAddPanelProps> = ({
                 type="button"
                 onClick={handleRetryFailed}
                 data-testid="bulk-retry-button"
-                className="min-h-[46px] px-4 py-2.5 rounded-xl font-semibold text-[14px] border border-[var(--voco-accent-border)] bg-[var(--voco-accent-soft)] text-[var(--voco-accent)] hover:brightness-95 flex items-center justify-center gap-2 transition-all"
+                className="min-h-[46px] px-4 py-2.5 rounded-control font-semibold text-[14px] border border-voco-accent-border bg-voco-accent-soft text-voco-accent hover:brightness-95 flex items-center justify-center gap-2 transition-all"
               >
                 <RefreshCw className="w-4 h-4" />
                 Retry failed
@@ -663,7 +658,7 @@ export const BulkAddPanel: React.FC<BulkAddPanelProps> = ({
               disabled={!canSubmit}
               onClick={handleStartAdd}
               data-testid="bulk-submit-button"
-              className="flex-1 min-h-[46px] px-4 py-2.5 rounded-xl font-semibold text-[14px] bg-[var(--voco-accent)] hover:bg-[var(--voco-accent-hover)] text-white flex items-center justify-center gap-2 transition-colors disabled:opacity-45 disabled:cursor-not-allowed shadow-sm"
+              className="flex-1 min-h-[46px] px-4 py-2.5 rounded-control font-semibold text-[14px] bg-voco-accent hover:bg-voco-accent-hover text-voco-on-accent flex items-center justify-center gap-2 transition-colors disabled:opacity-45 disabled:cursor-not-allowed shadow-card"
             >
               <Sparkles className="w-4 h-4 shrink-0" />
               <span className="truncate">

@@ -110,8 +110,7 @@ export const ReliabilityBottomSheet: React.FC<ReliabilityBottomSheetProps> = ({
         <button
           type="button"
           onClick={onClose}
-          className="w-full py-3 px-4 rounded-xl text-xs font-bold text-white transition-all shadow-xs cursor-pointer active:scale-[0.99] flex items-center justify-center space-x-1.5"
-          style={{ backgroundColor: 'var(--voco-accent, #6554F5)' }}
+          className="w-full min-h-[44px] py-3 px-4 rounded-control text-xs font-bold bg-voco-accent hover:bg-voco-accent-hover text-voco-on-accent transition-all shadow-card cursor-pointer active:scale-[0.99] flex items-center justify-center space-x-1.5"
         >
           <span>Got it</span>
         </button>
@@ -120,27 +119,26 @@ export const ReliabilityBottomSheet: React.FC<ReliabilityBottomSheetProps> = ({
       <div className="space-y-2.5">
         {/* ── Step 1: Notifications ── */}
         <div
-          className="p-3 rounded-2xl border transition-all flex items-center justify-between"
+          className="p-3 rounded-card border transition-all flex items-center justify-between bg-voco-surface"
           style={{
-            backgroundColor: 'var(--voco-bg-surface, #F1F5F9)',
-            borderColor: notifOk ? 'var(--voco-border-subtle, #E2E8F0)' : 'var(--voco-accent-border, #C7D2FE)',
+            borderColor: notifOk ? 'var(--voco-border-subtle)' : 'var(--voco-accent-border)',
           }}
         >
           <div className="flex items-center space-x-3 min-w-0 pr-2">
             <div
-              className={`w-8 h-8 rounded-xl flex items-center justify-center shrink-0 ${
+              className={`w-8 h-8 rounded-control flex items-center justify-center shrink-0 ${
                 notifOk
-                  ? 'bg-emerald-50 dark:bg-emerald-950/50 text-emerald-600 dark:text-emerald-400'
-                  : 'bg-amber-50 dark:bg-amber-950/50 text-amber-600 dark:text-amber-400'
+                  ? 'bg-voco-success-soft text-voco-success'
+                  : 'bg-voco-warning-soft text-voco-warning'
               }`}
             >
               <Bell className="w-4 h-4" />
             </div>
             <div className="min-w-0">
-              <h4 className="text-xs font-bold text-slate-900 dark:text-zinc-100 truncate">
+              <h4 className="text-xs font-bold text-voco-primary truncate">
                 1. Allow notifications
               </h4>
-              <p className="text-[11px] text-slate-500 dark:text-zinc-400 truncate">
+              <p className="text-[11px] text-voco-muted truncate">
                 Required for daily practice alerts
               </p>
             </div>
@@ -148,7 +146,7 @@ export const ReliabilityBottomSheet: React.FC<ReliabilityBottomSheetProps> = ({
 
           <div className="shrink-0">
             {notifOk ? (
-              <span className="inline-flex items-center space-x-1 px-2.5 py-1 rounded-full text-[11px] font-bold bg-emerald-100 dark:bg-emerald-950/70 text-emerald-700 dark:text-[#28C995] border border-emerald-300 dark:border-emerald-800">
+              <span className="inline-flex items-center space-x-1 px-2.5 py-1 rounded-pill text-[11px] font-bold bg-voco-success-soft text-voco-success border border-voco-success/35">
                 <CheckCircle2 className="w-3.5 h-3.5" />
                 <span>OK</span>
               </span>
@@ -156,8 +154,7 @@ export const ReliabilityBottomSheet: React.FC<ReliabilityBottomSheetProps> = ({
               <button
                 type="button"
                 onClick={handleFixNotifications}
-                className="px-3 py-1 rounded-lg text-xs font-bold text-white transition-all shadow-2xs hover:opacity-90 active:scale-95 cursor-pointer flex items-center space-x-1"
-                style={{ backgroundColor: 'var(--voco-accent, #6554F5)' }}
+                className="min-h-[44px] px-3.5 py-2 rounded-control text-xs font-bold bg-voco-accent hover:bg-voco-accent-hover text-voco-on-accent transition-all shadow-card active:scale-95 cursor-pointer flex items-center space-x-1"
               >
                 <span>Fix</span>
                 <ExternalLink className="w-3 h-3 ml-0.5" />
@@ -168,27 +165,26 @@ export const ReliabilityBottomSheet: React.FC<ReliabilityBottomSheetProps> = ({
 
         {/* ── Step 2: Exact Alarms ── */}
         <div
-          className="p-3 rounded-2xl border transition-all flex items-center justify-between"
+          className="p-3 rounded-card border transition-all flex items-center justify-between bg-voco-surface"
           style={{
-            backgroundColor: 'var(--voco-bg-surface, #F1F5F9)',
-            borderColor: exactOk ? 'var(--voco-border-subtle, #E2E8F0)' : 'var(--voco-accent-border, #C7D2FE)',
+            borderColor: exactOk ? 'var(--voco-border-subtle)' : 'var(--voco-accent-border)',
           }}
         >
           <div className="flex items-center space-x-3 min-w-0 pr-2">
             <div
-              className={`w-8 h-8 rounded-xl flex items-center justify-center shrink-0 ${
+              className={`w-8 h-8 rounded-control flex items-center justify-center shrink-0 ${
                 exactOk
-                  ? 'bg-emerald-50 dark:bg-emerald-950/50 text-emerald-600 dark:text-emerald-400'
-                  : 'bg-amber-50 dark:bg-amber-950/50 text-amber-600 dark:text-amber-400'
+                  ? 'bg-voco-success-soft text-voco-success'
+                  : 'bg-voco-warning-soft text-voco-warning'
               }`}
             >
               <Clock className="w-4 h-4" />
             </div>
             <div className="min-w-0">
-              <h4 className="text-xs font-bold text-slate-900 dark:text-zinc-100 truncate">
+              <h4 className="text-xs font-bold text-voco-primary truncate">
                 2. Allow exact alarms
               </h4>
-              <p className="text-[11px] text-slate-500 dark:text-zinc-400 truncate">
+              <p className="text-[11px] text-voco-muted truncate">
                 Ensures alerts fire precisely on time
               </p>
             </div>
@@ -196,7 +192,7 @@ export const ReliabilityBottomSheet: React.FC<ReliabilityBottomSheetProps> = ({
 
           <div className="shrink-0">
             {exactOk ? (
-              <span className="inline-flex items-center space-x-1 px-2.5 py-1 rounded-full text-[11px] font-bold bg-emerald-100 dark:bg-emerald-950/70 text-emerald-700 dark:text-[#28C995] border border-emerald-300 dark:border-emerald-800">
+              <span className="inline-flex items-center space-x-1 px-2.5 py-1 rounded-pill text-[11px] font-bold bg-voco-success-soft text-voco-success border border-voco-success/35">
                 <CheckCircle2 className="w-3.5 h-3.5" />
                 <span>OK</span>
               </span>
@@ -204,8 +200,7 @@ export const ReliabilityBottomSheet: React.FC<ReliabilityBottomSheetProps> = ({
               <button
                 type="button"
                 onClick={handleFixExactAlarms}
-                className="px-3 py-1 rounded-lg text-xs font-bold text-white transition-all shadow-2xs hover:opacity-90 active:scale-95 cursor-pointer flex items-center space-x-1"
-                style={{ backgroundColor: 'var(--voco-accent, #6554F5)' }}
+                className="min-h-[44px] px-3.5 py-2 rounded-control text-xs font-bold bg-voco-accent hover:bg-voco-accent-hover text-voco-on-accent transition-all shadow-card active:scale-95 cursor-pointer flex items-center space-x-1"
               >
                 <span>Fix</span>
                 <ExternalLink className="w-3 h-3 ml-0.5" />
@@ -215,22 +210,16 @@ export const ReliabilityBottomSheet: React.FC<ReliabilityBottomSheetProps> = ({
         </div>
 
         {/* ── Step 3: Battery Unrestricted ── */}
-        <div
-          className="p-3 rounded-2xl border transition-all flex items-center justify-between"
-          style={{
-            backgroundColor: 'var(--voco-bg-surface, #F1F5F9)',
-            borderColor: 'var(--voco-border-subtle, #E2E8F0)',
-          }}
-        >
+        <div className="p-3 rounded-card border border-voco-border-subtle bg-voco-surface transition-all flex items-center justify-between">
           <div className="flex items-center space-x-3 min-w-0 pr-2">
-            <div className="w-8 h-8 rounded-xl flex items-center justify-center shrink-0 bg-blue-50 dark:bg-blue-950/50 text-blue-600 dark:text-blue-400">
+            <div className="w-8 h-8 rounded-control flex items-center justify-center shrink-0 bg-voco-info-soft text-voco-info">
               <BatteryCharging className="w-4 h-4" />
             </div>
             <div className="min-w-0">
-              <h4 className="text-xs font-bold text-slate-900 dark:text-zinc-100 truncate">
+              <h4 className="text-xs font-bold text-voco-primary truncate">
                 3. Set battery to Unrestricted
               </h4>
-              <p className="text-[11px] text-slate-500 dark:text-zinc-400 truncate">
+              <p className="text-[11px] text-voco-muted truncate">
                 Prevents system from freezing Voco
               </p>
             </div>
@@ -241,47 +230,32 @@ export const ReliabilityBottomSheet: React.FC<ReliabilityBottomSheetProps> = ({
               <button
                 type="button"
                 onClick={handleFixBattery}
-                className="px-3 py-1 rounded-lg text-xs font-bold transition-all border shadow-2xs hover:bg-slate-200 dark:hover:bg-zinc-700 active:scale-95 cursor-pointer flex items-center space-x-1"
-                style={{
-                  backgroundColor: 'var(--voco-bg-card, #FFFFFF)',
-                  borderColor: 'var(--voco-border, #CBD5E1)',
-                  color: 'var(--voco-text-primary, #0F172A)',
-                }}
+                className="min-h-[44px] px-3.5 py-2 rounded-control text-xs font-bold transition-all border border-voco-border bg-voco-card hover:bg-voco-hover text-voco-primary shadow-card active:scale-95 cursor-pointer flex items-center space-x-1"
               >
                 <span>Fix</span>
                 <ExternalLink className="w-3 h-3 ml-0.5 opacity-70" />
               </button>
             ) : (
-              <span className="text-[10px] text-slate-400 font-medium">Browser</span>
+              <span className="text-[10px] text-voco-muted font-medium">Browser</span>
             )}
           </div>
         </div>
 
         {/* ── OEM Autostart Callout ── */}
-        <div
-          className="p-3 rounded-2xl border space-y-1.5 transition-all text-xs"
-          style={{
-            backgroundColor: 'var(--voco-accent-soft, rgba(101, 84, 245, 0.08))',
-            borderColor: 'var(--voco-accent-border, rgba(101, 84, 245, 0.25))',
-          }}
-        >
+        <div className="p-3 rounded-card border border-voco-accent-border bg-voco-accent-soft space-y-1.5 transition-all text-xs">
           <div className="flex items-start space-x-2">
-            <AlertCircle
-              className="w-4 h-4 shrink-0 mt-0.5"
-              style={{ color: 'var(--voco-accent, #6554F5)' }}
-            />
-            <div className="text-[11px] leading-relaxed text-slate-700 dark:text-zinc-300">
+            <AlertCircle className="w-4 h-4 shrink-0 mt-0.5 text-voco-accent" />
+            <div className="text-[11px] leading-relaxed text-voco-secondary">
               On <strong>Xiaomi, Oppo, Realme, Vivo, Samsung</strong>: also turn on{' '}
               <strong className="underline decoration-1">Autostart</strong> in App Settings so alarms wake even after phone restarts.
             </div>
           </div>
           {isNative && (
-            <div className="pt-1 flex justify-end">
+            <div className="pt-0.5 flex justify-end">
               <button
                 type="button"
                 onClick={openAppSettings}
-                className="text-[11px] font-bold underline hover:opacity-80 inline-flex items-center space-x-1 cursor-pointer"
-                style={{ color: 'var(--voco-accent, #6554F5)' }}
+                className="min-h-[44px] px-2.5 text-[11px] font-bold underline hover:opacity-80 inline-flex items-center space-x-1 cursor-pointer text-voco-accent rounded-control"
               >
                 <span>Open App Settings</span>
                 <ExternalLink className="w-3 h-3" />

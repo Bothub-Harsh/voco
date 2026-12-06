@@ -23,7 +23,12 @@ interface VocoSchedulerPlugin {
     hindiExample?: string;
     options?: string;
     correctIndex?: number;
-  }): Promise<{ success: boolean }>;
+  }): Promise<{
+    success: boolean;
+    paused?: boolean;
+    wordsToSolveToResume?: number;
+    message?: string;
+  }>;
   getReminderStatus(): Promise<{
     active: boolean;
     intervalMinutes: number;
@@ -88,10 +93,29 @@ interface VocoSchedulerPlugin {
   }>;
   getStrictState(): Promise<{
     isStrict: boolean;
+    totalUnsolved?: number;
     visibleCount: number;
+    waitingCount?: number;
     overflowCount: number;
     totalPending: number;
+    backlogPauseLimit?: number;
+    isBacklogPaused?: boolean;
+    wordsToSolveToResume?: number;
+    summaryLine?: string;
+    pausedLine?: string;
     pending: Array<{ wordId: string; wordText: string; visible: boolean; notifId: number }>;
+  }>;
+  setBacklogPauseLimit(options: { limit: number }): Promise<{
+    success: boolean;
+    isStrict: boolean;
+    totalUnsolved: number;
+    visibleCount: number;
+    waitingCount: number;
+    backlogPauseLimit: number;
+    isBacklogPaused: boolean;
+    wordsToSolveToResume: number;
+    summaryLine: string;
+    pausedLine: string;
   }>;
   reconcileStrict(): Promise<{ success: boolean }>;
   // TTS
@@ -537,6 +561,112 @@ export function pickNextReminderWord(words: VocabularyWord[]): VocabularyWord | 
 // Strict Reminder Mode
 // ─────────────────────────────────────────────
 export const STRICT_MODE_STORAGE_KEY = 'voco_strict_reminder_mode';
+export const BACKLOG_PAUSE_STORAGE_KEY = 'voco_strict_backlog_pause_limit';
+export const DEFAULT_BACKLOG_PAUSE_LIMIT = 20;
+export const BACKLOG_PAUSE_OPTIONS = [10, 20, 40, 0] as const;
+
+export interface StrictCountsState {
+  isStrict: boolean;
+  totalUnsolved: number;
+  visibleCount: number;
+  waitingCount: number;
+  backlogPauseLimit: number;
+  isBacklogPaused: boolean;
+  wordsToSolveToResume: number;
+  summaryLine: string;
+  pausedLine: string;
+}
+
+/**
+ * Computes consistent strict-mode counts and human-readable status strings from a single rule.
+ */
+export function computeStrictCountsSummary(
+  totalUnsolved: number,
+  visibleCount: number,
+  backlogPauseLimit: number,
+  isStrict = true
+): StrictCountsState {
+  const safeTotal = Math.max(0, totalUnsolved);
+  const safeVisible = Math.max(0, Math.min(visibleCount, safeTotal));
+  const waitingCount = Math.max(0, safeTotal - safeVisible);
+  const safeLimit = Math.max(0, backlogPauseLimit);
+  const isBacklogPaused = isStrict && safeLimit > 0 && safeTotal >= safeLimit;
+  const wordsToSolveToResume = isBacklogPaused ? safeTotal - safeLimit + 1 : 0;
+
+  let summaryLine = `${safeTotal} unsolved - ${safeVisible} shown`;
+  if (waitingCount > 0) {
+    summaryLine += `, ${waitingCount} waiting`;
+  }
+  const pausedLine = isBacklogPaused
+    ? `Paused - finish ${wordsToSolveToResume} ${wordsToSolveToResume === 1 ? 'word' : 'words'} to resume`
+    : '';
+
+  return {
+    isStrict,
+    totalUnsolved: safeTotal,
+    visibleCount: safeVisible,
+    waitingCount,
+    backlogPauseLimit: safeLimit,
+    isBacklogPaused,
+    wordsToSolveToResume,
+    summaryLine,
+    pausedLine,
+  };
+}
+
+export function getSavedBacklogPauseLimit(): number {
+  const raw = getStorageItem(BACKLOG_PAUSE_STORAGE_KEY);
+  if (raw === null || raw === '') return DEFAULT_BACKLOG_PAUSE_LIMIT;
+  const parsed = parseInt(raw, 10);
+  return !isNaN(parsed) && parsed >= 0 ? parsed : DEFAULT_BACKLOG_PAUSE_LIMIT;
+}
+
+export async function setBacklogPauseLimit(limit: number): Promise<StrictCountsState> {
+  const cleanLimit = Math.max(0, Math.floor(limit));
+  setStorageItem(BACKLOG_PAUSE_STORAGE_KEY, String(cleanLimit));
+  if (Capacitor.isNativePlatform()) {
+    try {
+      const res = await VocoScheduler.setBacklogPauseLimit({ limit: cleanLimit });
+      if (res) {
+        return computeStrictCountsSummary(
+          res.totalUnsolved ?? 0,
+          res.visibleCount ?? 0,
+          typeof res.backlogPauseLimit === 'number' ? res.backlogPauseLimit : cleanLimit,
+          Boolean(res.isStrict)
+        );
+      }
+    } catch (err) {
+      console.warn('[Voco] setBacklogPauseLimit note:', err);
+    }
+  }
+  return computeStrictCountsSummary(0, 0, cleanLimit, isStrictModeEnabled());
+}
+
+export async function getStrictCountsState(): Promise<StrictCountsState> {
+  const savedLimit = getSavedBacklogPauseLimit();
+  const savedStrict = isStrictModeEnabled();
+  if (!Capacitor.isNativePlatform()) {
+    return computeStrictCountsSummary(0, 0, savedLimit, savedStrict);
+  }
+  try {
+    const res = await VocoScheduler.getStrictState();
+    if (res) {
+      const limit =
+        typeof res.backlogPauseLimit === 'number' ? res.backlogPauseLimit : savedLimit;
+      setStorageItem(BACKLOG_PAUSE_STORAGE_KEY, String(limit));
+      setStorageItem(STRICT_MODE_STORAGE_KEY, res.isStrict ? 'true' : 'false');
+      return computeStrictCountsSummary(
+        res.totalUnsolved ?? res.totalPending ?? 0,
+        res.visibleCount ?? 0,
+        limit,
+        Boolean(res.isStrict)
+      );
+    }
+  } catch (err) {
+    console.warn('[Voco] getStrictCountsState note:', err);
+  }
+  return computeStrictCountsSummary(0, 0, savedLimit, savedStrict);
+}
 
 export function isStrictModeEnabled(): boolean {
   return getStorageItem(STRICT_MODE_STORAGE_KEY) === 'true';
@@ -687,12 +817,19 @@ export async function getNativeReminderStatus(): Promise<{
  * Immediately delivers one test notification through Android native NotificationManager
  * configured to launch the fast native quiz popup when tapped.
  */
-export async function scheduleTestNotification(word: VocabularyWord): Promise<boolean> {
-  if (!Capacitor.isNativePlatform()) return false;
+export interface TestNotificationResult {
+  sent: boolean;
+  paused?: boolean;
+  message?: string;
+}
+
+export async function scheduleTestNotificationWithStatus(
+  word: VocabularyWord
+): Promise<TestNotificationResult> {
+  if (!Capacitor.isNativePlatform()) return { sent: false };
   try {
     await ensureNotificationChannel();
-    // On native Android, native scheduler manages its own queue with identical queue logic
-    await VocoScheduler.sendTestNotification({
+    const res = await VocoScheduler.sendTestNotification({
       wordId: word.id,
       word: word.word,
       meaning: word.meaning,
@@ -702,11 +839,23 @@ export async function scheduleTestNotification(word: VocabularyWord): Promise<bo
       options: JSON.stringify(word.options || []),
       correctIndex: typeof word.correctIndex === 'number' ? word.correctIndex : 0,
     });
-    return true;
+    if (res && res.paused) {
+      return {
+        sent: false,
+        paused: true,
+        message: res.message || 'Backlog pause active. Solve pending words to resume.',
+      };
+    }
+    return { sent: true };
   } catch (err) {
     console.error('[Voco] scheduleTestNotification error:', err);
-    return false;
+    return { sent: false };
   }
+}
+
+export async function scheduleTestNotification(word: VocabularyWord): Promise<boolean> {
+  const res = await scheduleTestNotificationWithStatus(word);
+  return res.sent;
 }
 
 /**

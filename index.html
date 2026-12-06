@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="en">
+<html lang="en" data-style="classic">
   <head>
     <meta charset="UTF-8" />
     <link rel="icon" type="image/svg+xml" href="/icon.svg" />
@@ -11,8 +11,22 @@
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700;800&display=swap" rel="stylesheet">
     <title>Voco — My Vocabulary</title>
+    <script>
+      (function () {
+        var valid = ['classic', 'soft-bento', 'editorial', 'bold-blocks', 'glass', 'playful'];
+        try {
+          var s = localStorage.getItem('voco_style');
+          document.documentElement.setAttribute('data-style', valid.indexOf(s) !== -1 ? s : 'classic');
+          var re = localStorage.getItem('voco_reduce_effects') === 'true';
+          document.documentElement.setAttribute('data-reduce-effects', re ? 'true' : 'false');
+        } catch (e) {
+          document.documentElement.setAttribute('data-style', 'classic');
+          document.documentElement.setAttribute('data-reduce-effects', 'false');
+        }
+      })();
+    </script>
   </head>
-  <body class="bg-[#FAFAFA] text-slate-800 antialiased selection:bg-indigo-100 selection:text-indigo-900">
+  <body class="antialiased bg-voco-page text-voco-primary selection:bg-voco-accent-soft selection:text-voco-accent">
     <div id="root"></div>
     <script type="module" src="/src/main.tsx"></script>
   </body>

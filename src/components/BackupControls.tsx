@@ -212,20 +212,14 @@ export const BackupControls: React.FC<BackupControlsProps> = ({
     <div className="space-y-2.5">
       {/* Include Morning Note Images Option (shown when images exist) */}
       {imageStats.count > 0 && (
-        <label
-          className="flex items-center justify-between gap-2 px-3.5 py-2.5 rounded-2xl border cursor-pointer min-h-[44px]"
-          style={{
-            backgroundColor: 'var(--voco-bg-card)',
-            borderColor: 'var(--voco-border-subtle, var(--voco-border))',
-          }}
-        >
+        <label className="flex items-center justify-between gap-2 px-3.5 py-2.5 rounded-card border border-voco-border-subtle bg-voco-card cursor-pointer min-h-[44px]">
           <div className="flex items-center gap-2.5 min-w-0">
-            <ImageIcon className="w-4 h-4 shrink-0" style={{ color: 'var(--voco-accent)' }} />
+            <ImageIcon className="w-4 h-4 shrink-0 text-voco-accent" />
             <div className="min-w-0">
-              <p className="text-xs font-semibold truncate" style={{ color: 'var(--voco-text-primary)' }}>
+              <p className="text-xs font-semibold truncate text-voco-primary">
                 Include Morning Note images
               </p>
-              <p className="text-[10px]" style={{ color: 'var(--voco-text-muted)' }}>
+              <p className="text-[10px] text-voco-muted">
                 {imageStats.count} {imageStats.count === 1 ? 'image' : 'images'} • ~{formatStorageBytes(estimatedJsonImageBytes)} in backup
               </p>
             </div>
@@ -235,7 +229,7 @@ export const BackupControls: React.FC<BackupControlsProps> = ({
             data-testid="backup-include-images-toggle"
             checked={includeImages}
             onChange={(e) => setIncludeImages(e.target.checked)}
-            className="w-4 h-4 rounded shrink-0 cursor-pointer"
+            className="w-4 h-4 rounded shrink-0 cursor-pointer accent-voco-accent"
             style={{ accentColor: 'var(--voco-accent)' }}
           />
         </label>
@@ -247,16 +241,16 @@ export const BackupControls: React.FC<BackupControlsProps> = ({
           type="button"
           onClick={handleExport}
           disabled={(totalWords === 0 && imageStats.count === 0) || isExporting}
-          className="flex flex-col items-center justify-center p-3 rounded-2xl border border-slate-300 dark:border-[#3E4452] hover:border-slate-400 dark:hover:border-[#4F5568] bg-white dark:bg-[#1B1D25] hover:bg-slate-50 dark:hover:bg-[#252834] active:scale-[0.98] disabled:opacity-40 disabled:cursor-not-allowed transition-all shadow-xs group"
+          className="flex flex-col items-center justify-center min-h-[44px] p-3 rounded-card border border-voco-border hover:border-voco-border-strong bg-voco-card hover:bg-voco-surface active:scale-[0.98] disabled:opacity-40 disabled:cursor-not-allowed transition-all shadow-card group"
           title={totalWords === 0 && imageStats.count === 0 ? 'Save a word or image to export' : 'Export vocabulary to JSON'}
         >
-          <div className="w-9 h-9 rounded-xl bg-indigo-50 dark:bg-[#6554F5]/15 text-[#6554F5] dark:text-[#8875F5] flex items-center justify-center mb-1.5 group-hover:scale-105 transition-transform">
+          <div className="w-9 h-9 rounded-control bg-voco-accent-soft text-voco-accent flex items-center justify-center mb-1.5 group-hover:scale-105 transition-transform">
             <Download className="w-4 h-4" />
           </div>
-          <span className="text-xs font-bold text-slate-800 dark:text-[#F1F1F5]">
+          <span className="text-xs font-bold text-voco-primary">
             {isExporting ? 'Exporting…' : 'Export'}
           </span>
-          <span className="text-[10px] text-slate-500 dark:text-[#A5A8B5] mt-0.5">
+          <span className="text-[10px] text-voco-muted mt-0.5">
             Save JSON
           </span>
         </button>
@@ -272,16 +266,16 @@ export const BackupControls: React.FC<BackupControlsProps> = ({
         <button
           type="button"
           onClick={() => fileInputRef.current?.click()}
-          className="flex flex-col items-center justify-center p-3 rounded-2xl border border-slate-300 dark:border-[#3E4452] hover:border-slate-400 dark:hover:border-[#4F5568] bg-white dark:bg-[#1B1D25] hover:bg-slate-50 dark:hover:bg-[#252834] active:scale-[0.98] transition-all shadow-xs group"
+          className="flex flex-col items-center justify-center min-h-[44px] p-3 rounded-card border border-voco-border hover:border-voco-border-strong bg-voco-card hover:bg-voco-surface active:scale-[0.98] transition-all shadow-card group"
           title="Import vocabulary from a JSON backup file"
         >
-          <div className="w-9 h-9 rounded-xl bg-sky-50 dark:bg-sky-500/15 text-sky-600 dark:text-sky-400 flex items-center justify-center mb-1.5 group-hover:scale-105 transition-transform">
+          <div className="w-9 h-9 rounded-control bg-voco-info-soft text-voco-info flex items-center justify-center mb-1.5 group-hover:scale-105 transition-transform">
             <Upload className="w-4 h-4" />
           </div>
-          <span className="text-xs font-bold text-slate-800 dark:text-[#F1F1F5]">
+          <span className="text-xs font-bold text-voco-primary">
             Import
           </span>
-          <span className="text-[10px] text-slate-500 dark:text-[#A5A8B5] mt-0.5">
+          <span className="text-[10px] text-voco-muted mt-0.5">
             Restore file
           </span>
         </button>
@@ -289,16 +283,16 @@ export const BackupControls: React.FC<BackupControlsProps> = ({
         <button
           type="button"
           onClick={() => setShowBulkModal(true)}
-          className="flex flex-col items-center justify-center p-3 rounded-2xl border border-indigo-300 dark:border-[#6554F5]/50 hover:border-[#6554F5] dark:hover:border-[#8875F5] bg-indigo-50/70 dark:bg-[#6554F5]/15 hover:bg-indigo-100/70 dark:hover:bg-[#6554F5]/25 active:scale-[0.98] transition-all shadow-xs group"
+          className="flex flex-col items-center justify-center min-h-[44px] p-3 rounded-card border border-voco-accent-border hover:border-voco-accent bg-voco-accent-soft hover:brightness-95 active:scale-[0.98] transition-all shadow-card group"
           title="Add multiple words by typing or pasting a list"
         >
-          <div className="w-9 h-9 rounded-xl bg-indigo-100 dark:bg-[#6554F5]/25 text-[#6554F5] dark:text-[#8875F5] flex items-center justify-center mb-1.5 group-hover:scale-105 transition-transform">
+          <div className="w-9 h-9 rounded-control bg-voco-accent-soft border border-voco-accent-border text-voco-accent flex items-center justify-center mb-1.5 group-hover:scale-105 transition-transform">
             <FileText className="w-4 h-4" />
           </div>
-          <span className="text-xs font-bold text-indigo-900 dark:text-indigo-200">
+          <span className="text-xs font-bold text-voco-primary">
             Add Text
           </span>
-          <span className="text-[10px] text-indigo-600 dark:text-[#8875F5] mt-0.5">
+          <span className="text-[10px] text-voco-accent mt-0.5">
             Bulk words
           </span>
         </button>
@@ -306,15 +300,16 @@ export const BackupControls: React.FC<BackupControlsProps> = ({
 
       {/* Export success banner */}
       {exportSuccess && (
-        <div className="p-3 bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200/80 dark:border-emerald-800/60 rounded-xl text-xs text-emerald-800 dark:text-emerald-300 flex items-center justify-between">
-          <div className="flex items-center space-x-2">
-            <CheckCircle2 className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
-            <span>{exportSuccess}</span>
+        <div className="px-3 py-1.5 bg-voco-success-soft border border-voco-success/30 rounded-control text-xs text-voco-success flex items-center justify-between gap-2">
+          <div className="flex items-center space-x-2 min-w-0">
+            <CheckCircle2 className="w-4 h-4 text-voco-success shrink-0" />
+            <span className="break-words">{exportSuccess}</span>
           </div>
           <button
             type="button"
             onClick={() => setExportSuccess(null)}
-            className="text-emerald-600 dark:text-emerald-400 hover:text-emerald-800 dark:hover:text-emerald-200 p-0.5 rounded"
+            aria-label="Dismiss export status"
+            className="min-w-[44px] min-h-[44px] -mr-2 flex items-center justify-center text-voco-success hover:opacity-75 rounded-control shrink-0"
           >
             <X className="w-3.5 h-3.5" />
           </button>
@@ -323,15 +318,16 @@ export const BackupControls: React.FC<BackupControlsProps> = ({
 
       {/* Export error banner */}
       {exportError && (
-        <div className="p-3 bg-rose-50 dark:bg-rose-950/40 border border-rose-200/80 dark:border-rose-800/60 rounded-xl text-xs text-rose-800 dark:text-rose-300 flex items-center justify-between">
-          <div className="flex items-center space-x-2">
-            <AlertCircle className="w-4 h-4 text-rose-600 dark:text-rose-400 shrink-0" />
-            <span>{exportError}</span>
+        <div className="px-3 py-1.5 bg-voco-danger-soft border border-voco-danger/30 rounded-control text-xs text-voco-danger flex items-center justify-between gap-2">
+          <div className="flex items-center space-x-2 min-w-0">
+            <AlertCircle className="w-4 h-4 text-voco-danger shrink-0" />
+            <span className="break-words">{exportError}</span>
           </div>
           <button
             type="button"
             onClick={() => setExportError(null)}
-            className="text-rose-600 dark:text-rose-400 hover:text-rose-800 dark:hover:text-rose-200 p-0.5 rounded"
+            aria-label="Dismiss export error"
+            className="min-w-[44px] min-h-[44px] -mr-2 flex items-center justify-center text-voco-danger hover:opacity-75 rounded-control shrink-0"
           >
             <X className="w-3.5 h-3.5" />
           </button>
@@ -340,15 +336,16 @@ export const BackupControls: React.FC<BackupControlsProps> = ({
 
       {/* Import success banner */}
       {importSummary && (
-        <div className="p-3 bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200/80 dark:border-emerald-800/60 rounded-xl text-xs text-emerald-800 dark:text-emerald-300 flex items-center justify-between">
-          <div className="flex items-center space-x-2">
-            <CheckCircle2 className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
-            <span>{importSummary}</span>
+        <div className="px-3 py-1.5 bg-voco-success-soft border border-voco-success/30 rounded-control text-xs text-voco-success flex items-center justify-between gap-2">
+          <div className="flex items-center space-x-2 min-w-0">
+            <CheckCircle2 className="w-4 h-4 text-voco-success shrink-0" />
+            <span className="break-words">{importSummary}</span>
           </div>
           <button
             type="button"
             onClick={() => setImportSummary(null)}
-            className="text-emerald-600 dark:text-emerald-400 hover:text-emerald-800 dark:hover:text-emerald-200 p-0.5 rounded"
+            aria-label="Dismiss import status"
+            className="min-w-[44px] min-h-[44px] -mr-2 flex items-center justify-center text-voco-success hover:opacity-75 rounded-control shrink-0"
           >
             <X className="w-3.5 h-3.5" />
           </button>
@@ -357,15 +354,16 @@ export const BackupControls: React.FC<BackupControlsProps> = ({
 
       {/* Import error banner */}
       {importError && (
-        <div className="p-3 bg-rose-50 dark:bg-rose-950/40 border border-rose-200/80 dark:border-rose-800/60 rounded-xl text-xs text-rose-800 dark:text-rose-300 flex items-center justify-between">
-          <div className="flex items-center space-x-2">
-            <AlertCircle className="w-4 h-4 text-rose-600 dark:text-rose-400 shrink-0" />
-            <span>{importError}</span>
+        <div className="px-3 py-1.5 bg-voco-danger-soft border border-voco-danger/30 rounded-control text-xs text-voco-danger flex items-center justify-between gap-2">
+          <div className="flex items-center space-x-2 min-w-0">
+            <AlertCircle className="w-4 h-4 text-voco-danger shrink-0" />
+            <span className="break-words">{importError}</span>
           </div>
           <button
             type="button"
             onClick={() => setImportError(null)}
-            className="text-rose-600 dark:text-rose-400 hover:text-rose-800 dark:hover:text-rose-200 p-0.5 rounded"
+            aria-label="Dismiss import error"
+            className="min-w-[44px] min-h-[44px] -mr-2 flex items-center justify-center text-voco-danger hover:opacity-75 rounded-control shrink-0"
           >
             <X className="w-3.5 h-3.5" />
           </button>

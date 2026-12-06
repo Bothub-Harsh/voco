@@ -13,6 +13,7 @@ import { BEGINNER_DISTRACTOR_POOL } from '../services/quizGenerator';
 import {
   MAX_MORNING_IMAGES,
   processMorningImageFile,
+  verifyImageBlobDecodes,
   computeBlobHash,
   blobToBase64,
   base64ToBlob,
@@ -1094,6 +1095,15 @@ export async function addMorningImageFiles(
     const { file, name } = toProcess[i];
     try {
       const processed = await processor(file);
+      // Verify stored Blob and thumbnail BEFORE saving to IndexedDB
+      const blobCheck = await verifyImageBlobDecodes(processed.blob, true);
+      if (!blobCheck.ok) {
+        throw new Error(blobCheck.reason || 'Processed image failed verification.');
+      }
+      const thumbCheck = await verifyImageBlobDecodes(processed.thumbnailBlob, true);
+      if (!thumbCheck.ok) {
+        throw new Error(thumbCheck.reason || 'Processed thumbnail failed verification.');
+      }
       const savedMeta = await saveProcessedMorningImage(processed);
       added.push(savedMeta);
     } catch (err) {
@@ -1151,6 +1161,114 @@ export async function deleteMorningImage(id: string): Promise<MorningImageRecord
   await tx.done;
   notifyMorningImagesUpdated();
   return existingRecord;
+}
+
+export interface StoredMorningImageHealth {
+  id: string;
+  orderIndex: number;
+  reason: string;
+}
+
+export interface VerifyMorningImagesResult {
+  totalChecked: number;
+  healthyCount: number;
+  badImages: StoredMorningImageHealth[];
+}
+
+/**
+ * Sequentially tests every stored Morning Note image record for readable Blob data
+ * (non-zero size, valid image MIME, and clean decode) without touching any other data.
+ */
+export async function verifyAllStoredMorningImages(
+  onProgress?: (current: number, total: number) => void
+): Promise<VerifyMorningImagesResult> {
+  const metas = await getAllMorningImageMetas();
+  const badImages: StoredMorningImageHealth[] = [];
+
+  for (let i = 0; i < metas.length; i++) {
+    onProgress?.(i + 1, metas.length);
+    const meta = metas[i];
+    const record = await getMorningImageRecord(meta.id);
+    if (!record) {
+      badImages.push({
+        id: meta.id,
+        orderIndex: meta.orderIndex,
+        reason: 'Missing image record',
+      });
+      continue;
+    }
+
+    const fullCheck = await verifyImageBlobDecodes(record.blob, true);
+    if (!fullCheck.ok) {
+      badImages.push({
+        id: meta.id,
+        orderIndex: meta.orderIndex,
+        reason: fullCheck.reason || 'Unreadable image data',
+      });
+      continue;
+    }
+
+    const thumbCheck = await verifyImageBlobDecodes(record.thumbnailBlob, true);
+    if (!thumbCheck.ok) {
+      badImages.push({
+        id: meta.id,
+        orderIndex: meta.orderIndex,
+        reason: thumbCheck.reason || 'Unreadable thumbnail',
+      });
+    }
+  }
+
+  return {
+    totalChecked: metas.length,
+    healthyCount: metas.length - badImages.length,
+    badImages,
+  };
+}
+
+/**
+ * Deletes multiple bad morning image records by ID and re-compacts orderIndex.
+ */
+export async function deleteMorningImagesBatch(ids: string[]): Promise<number> {
+  const idSet = new Set(ids.filter(Boolean));
+  if (idSet.size === 0) return 0;
+
+  const db = await getDB();
+  const tx = db.transaction(['morning_images', 'morning_image_thumbnails'], 'readwrite');
+  const imgStore = tx.objectStore('morning_images');
+  const thumbStore = tx.objectStore('morning_image_thumbnails');
+
+  let deletedCount = 0;
+  for (const id of idSet) {
+    const exists = await thumbStore.get(id);
+    const fullExists = await imgStore.get(id);
+    if (exists || fullExists) {
+      await imgStore.delete(id);
+      await thumbStore.delete(id);
+      deletedCount++;
+    }
+  }
+
+  const remainingMetas = (await thumbStore.getAll()).sort(
+    (a, b) => a.orderIndex - b.orderIndex || a.createdAt - b.createdAt
+  );
+  for (let i = 0; i < remainingMetas.length; i++) {
+    const meta = remainingMetas[i];
+    if (meta.orderIndex !== i) {
+      meta.orderIndex = i;
+      await thumbStore.put(meta);
+      const full = await imgStore.get(meta.id);
+      if (full) {
+        full.orderIndex = i;
+        await imgStore.put(full);
+      }
+    }
+  }
+
+  await tx.done;
+  if (deletedCount > 0) {
+    notifyMorningImagesUpdated();
+  }
+  return deletedCount;
 }
 
 /**

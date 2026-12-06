@@ -233,7 +233,7 @@ export const MorningImageLightbox: React.FC<MorningImageLightboxProps> = ({
       <div className="flex items-center justify-between px-4 py-3 shrink-0 z-10">
         <div className="flex items-center gap-2">
           {slideLabel && (
-            <span className="text-xs font-semibold text-white/80 px-2.5 py-1 rounded-full bg-white/10">
+            <span className="text-xs font-semibold text-white/80 px-2.5 py-1 rounded-pill bg-white/10">
               {slideLabel}
             </span>
           )}
@@ -245,7 +245,7 @@ export const MorningImageLightbox: React.FC<MorningImageLightboxProps> = ({
             onClick={() => applyTransform(scale - 0.75, translate.x, translate.y)}
             disabled={scale <= MIN_SCALE}
             aria-label="Zoom out"
-            className="min-w-[44px] min-h-[44px] rounded-xl bg-white/10 hover:bg-white/20 disabled:opacity-35 flex items-center justify-center cursor-pointer transition-colors"
+            className="min-w-[44px] min-h-[44px] rounded-control bg-white/10 hover:bg-white/20 disabled:opacity-35 flex items-center justify-center cursor-pointer transition-colors"
           >
             <ZoomOut className="w-5 h-5" />
           </button>
@@ -254,7 +254,7 @@ export const MorningImageLightbox: React.FC<MorningImageLightboxProps> = ({
             onClick={() => applyTransform(scale + 0.75, translate.x, translate.y)}
             disabled={scale >= MAX_SCALE}
             aria-label="Zoom in"
-            className="min-w-[44px] min-h-[44px] rounded-xl bg-white/10 hover:bg-white/20 disabled:opacity-35 flex items-center justify-center cursor-pointer transition-colors"
+            className="min-w-[44px] min-h-[44px] rounded-control bg-white/10 hover:bg-white/20 disabled:opacity-35 flex items-center justify-center cursor-pointer transition-colors"
           >
             <ZoomIn className="w-5 h-5" />
           </button>
@@ -263,7 +263,7 @@ export const MorningImageLightbox: React.FC<MorningImageLightboxProps> = ({
               type="button"
               onClick={resetZoom}
               aria-label="Reset zoom"
-              className="min-w-[44px] min-h-[44px] rounded-xl bg-white/10 hover:bg-white/20 flex items-center justify-center cursor-pointer transition-colors"
+              className="min-w-[44px] min-h-[44px] rounded-control bg-white/10 hover:bg-white/20 flex items-center justify-center cursor-pointer transition-colors"
             >
               <RotateCcw className="w-4 h-4" />
             </button>
@@ -273,7 +273,7 @@ export const MorningImageLightbox: React.FC<MorningImageLightboxProps> = ({
             onClick={onClose}
             data-testid="morning-lightbox-close-btn"
             aria-label="Close fullscreen viewer"
-            className="min-w-[44px] min-h-[44px] rounded-xl bg-white/15 hover:bg-white/25 flex items-center justify-center cursor-pointer transition-colors"
+            className="min-w-[44px] min-h-[44px] rounded-control bg-white/15 hover:bg-white/25 flex items-center justify-center cursor-pointer transition-colors"
           >
             <X className="w-5 h-5" />
           </button>

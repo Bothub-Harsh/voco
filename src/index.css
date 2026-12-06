@@ -18,6 +18,7 @@
   --voco-bg-surface-hover: #E2E8F0;
   --voco-border: #CBD5E1;
   --voco-border-subtle: #E2E8F0;
+  --voco-border-strong: #94A3B8;
   --voco-text-primary: #0F172A;
   --voco-text-secondary: #334155;
   --voco-text-muted: #64748B;
@@ -25,6 +26,34 @@
   --voco-accent-hover: #5243E4;
   --voco-accent-soft: #EEF2FF;
   --voco-accent-border: #C7D2FE;
+  --voco-on-accent: #FFFFFF;
+  --voco-success: #059669;
+  --voco-success-soft: #ECFDF5;
+  --voco-danger: #E11D48;
+  --voco-danger-soft: #FFF1F2;
+  --voco-warning: #D97706;
+  --voco-warning-soft: #FFFBEB;
+  --voco-info: #2563EB;
+  --voco-info-soft: #EFF6FF;
+  --voco-scrim: rgba(15, 23, 42, 0.6);
+
+  /* Default structural Style variables (Classic) */
+  --voco-radius-card: 1rem;
+  --voco-radius-control: 0.75rem;
+  --voco-radius-pill: 9999px;
+  --voco-radius-sheet: 1.25rem;
+  --voco-border-width: 1px;
+  --voco-shadow-card: 0 1px 3px 0 rgba(0, 0, 0, 0.04), 0 1px 2px -1px rgba(0, 0, 0, 0.03);
+  --voco-shadow-elevated: 0 8px 24px -4px rgba(0, 0, 0, 0.08), 0 4px 8px -2px rgba(0, 0, 0, 0.04);
+  --voco-font-display: 'Inter', ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif;
+  --voco-font-sans: 'Inter', ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif;
+  --voco-font-hindi: 'Noto Sans Devanagari', 'Inter', ui-sans-serif, system-ui, -apple-system, sans-serif;
+  --voco-space-card: 1.25rem;
+  --voco-space-gap: 1rem;
+  --voco-anim-fast: 150ms;
+  --voco-anim-base: 220ms;
+  --voco-anim-ease: cubic-bezier(0.22, 1, 0.36, 1);
+  --voco-press-scale: 0.98;
 }
 
 @layer base {
@@ -44,7 +73,7 @@
     overscroll-behavior: none;
     -webkit-tap-highlight-color: transparent;
     font-feature-settings: "cv02", "cv03", "cv04", "cv11";
-    font-family: 'Inter', ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif;
+    font-family: var(--voco-font-sans, 'Inter', ui-sans-serif, system-ui, sans-serif), var(--voco-font-hindi, 'Noto Sans Devanagari');
     background-color: var(--voco-bg-page, #F8FAFC);
     color: var(--voco-text-primary, #0F172A);
     letter-spacing: -0.011em;
@@ -96,128 +125,175 @@
   }
 }
 
-/* ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
-   VOCO DYNAMIC 8-THEME SYSTEM SCOPED STYLES
-━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ */
-
-/* 1. Header & Navigation Bars */
-[data-theme] header {
-  background-color: var(--voco-bg-card) !important;
-  border-color: var(--voco-border) !important;
-}
-
-[data-theme] nav {
-  background-color: var(--voco-bg-card) !important;
-  border-color: var(--voco-border) !important;
-}
-
-/* 2. Card Backgrounds across all components */
-[data-theme] .bg-white,
-[data-theme] .bg-white\/95,
-[data-theme].dark .dark\:bg-\[\#1B1D25\],
-[data-theme].dark .dark\:bg-\[\#1B1D25\]\/95,
-[data-theme] .shadow-card,
-[data-theme] .shadow-2xl > div {
-  background-color: var(--voco-bg-card);
-}
-
-/* 3. Secondary Surfaces, Inputs, Textareas, Sub-panels */
-[data-theme] .bg-slate-50,
-[data-theme] .bg-slate-100,
-[data-theme].dark .dark\:bg-\[\#15171E\],
-[data-theme].dark .dark\:bg-\[\#222530\],
-[data-theme].dark .dark\:bg-\[\#191C23\],
-[data-theme] input:not([type="checkbox"]):not([type="radio"]),
-[data-theme] textarea {
-  background-color: var(--voco-bg-surface);
-  color: var(--voco-text-primary);
-}
-
+/* Native Text Inputs & Textareas focus ring follows active theme */
 [data-theme] input:focus,
 [data-theme] textarea:focus {
   border-color: var(--voco-accent) !important;
   outline: none;
 }
 
-/* 4. Borders & Dividers */
-[data-theme] .border-slate-200,
-[data-theme] .border-slate-250,
-[data-theme] .border-slate-300,
-[data-theme].dark .dark\:border-\[\#3E4452\],
-[data-theme].dark .dark\:border-\[\#2E3341\],
-[data-theme].dark .dark\:border-\[\#303541\] {
-  border-color: var(--voco-border);
+/* ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+   VOCO 6 STYLE PACKS (Pure CSS Variables + Structural Overrides)
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ */
+
+/* Interactive press transitions across styles */
+button,
+[role="switch"] {
+  transition-timing-function: var(--voco-anim-ease, cubic-bezier(0.22, 1, 0.36, 1));
 }
 
-/* 5. Primary Typography */
-[data-theme] .text-slate-900,
-[data-theme] .text-slate-800,
-[data-theme] .text-slate-700,
-[data-theme].dark .dark\:text-\[\#F1F1F5\],
-[data-theme].dark .dark\:text-zinc-100,
-[data-theme].dark .dark\:text-zinc-200,
-[data-theme].dark .dark\:text-white {
-  color: var(--voco-text-primary);
+/* Shared full-width content bottom clearance when floating navs are active */
+[data-style="soft-bento"] .slide-panel > div,
+[data-style="glass"] .slide-panel > div {
+  padding-bottom: calc(6.5rem + env(safe-area-inset-bottom, 0px)) !important;
 }
 
-/* 6. Secondary / Muted Typography */
-[data-theme] .text-slate-500,
-[data-theme] .text-slate-600,
-[data-theme].dark .dark\:text-\[\#A5A8B5\],
-[data-theme].dark .dark\:text-\[\#8B8E9C\],
-[data-theme].dark .dark\:text-\[\#6B6E80\],
-[data-theme].dark .dark\:text-zinc-400,
-[data-theme].dark .dark\:text-zinc-500 {
-  color: var(--voco-text-muted);
+/* Toast clearance above floating docks */
+[data-style="soft-bento"] [role="status"],
+[data-style="glass"] [role="status"] {
+  bottom: calc(5.75rem + env(safe-area-inset-bottom, 0px)) !important;
 }
 
-/* 7. Brand Primary Buttons */
-[data-theme] .bg-\[\#6554F5\],
-[data-theme] .bg-indigo-600 {
-  background-color: var(--voco-accent) !important;
-  color: #FFFFFF !important;
+/* ── 2. SOFT BENTO ── */
+[data-style="soft-bento"][data-theme="amoled"] .bg-voco-card {
+  box-shadow: 0 2px 10px -2px rgba(0, 0, 0, 0.55), 0 0 0 1px rgba(255, 255, 255, 0.08);
 }
 
-[data-theme] .hover\:bg-\[\#5243E4\]:hover,
-[data-theme] .hover\:bg-indigo-700:hover {
-  background-color: var(--voco-accent-hover) !important;
+/* ── 3. EDITORIAL ── */
+[data-style="editorial"] h1,
+[data-style="editorial"] h2,
+[data-style="editorial"] h3,
+[data-style="editorial"] .font-display {
+  font-family: var(--voco-font-display);
+  letter-spacing: -0.02em;
 }
 
-[data-theme] .active\:bg-\[\#4334D0\]:active {
-  background-color: var(--voco-accent-hover) !important;
+[data-style="editorial"] .animate-fade-in-up {
+  animation-name: fadeIn;
+  animation-duration: 260ms;
 }
 
-/* 8. Brand Accent Text & Highlights */
-[data-theme] .text-\[\#6554F5\],
-[data-theme] .text-\[\#8875F5\],
-[data-theme] .text-indigo-600,
-[data-theme].dark .dark\:text-\[\#8875F5\],
-[data-theme].dark .dark\:text-\[\#9F91FF\],
-[data-theme].dark .dark\:text-\[\#8172F8\] {
-  color: var(--voco-accent);
+/* ── 4. BOLD BLOCKS ── */
+[data-style="bold-blocks"] .border-voco-border,
+[data-style="bold-blocks"] .border-voco-subtle {
+  border-color: var(--voco-border-strong) !important;
 }
 
-/* 9. Brand Accent Borders & Rings */
-[data-theme] .border-\[\#6554F5\],
-[data-theme].dark .dark\:border-\[\#8875F5\],
-[data-theme].dark .dark\:border-\[\#6554F5\]\/40 {
-  border-color: var(--voco-accent) !important;
+[data-style="bold-blocks"] .rounded-card,
+[data-style="bold-blocks"] .shadow-card,
+[data-style="bold-blocks"] .shadow-elevated {
+  box-shadow: var(--voco-shadow-card);
 }
 
-[data-theme] .ring-\[\#6554F5\]\/30 {
-  --tw-ring-color: var(--voco-accent-border) !important;
+[data-style="bold-blocks"] button.w-full:not(.min-h-\[56px\]):not([data-testid="settings-app-style-row"]),
+[data-style="bold-blocks"] [data-testid="bulk-submit-button"],
+[data-style="bold-blocks"] [data-testid="practice-mode-start-btn"] {
+  min-height: 52px;
 }
 
-/* 10. Soft Accent Backgrounds (Pills, active states, active tab backgrounds) */
-[data-theme] .bg-indigo-50,
-[data-theme] .bg-indigo-50\/50,
-[data-theme] .bg-indigo-50\/70,
-[data-theme] .bg-indigo-50\/80,
-[data-theme].dark .dark\:bg-\[\#6554F5\]\/15,
-[data-theme].dark .dark\:bg-\[\#6554F5\]\/20,
-[data-theme].dark .dark\:bg-\[\#8875F5\]\/15,
-[data-theme].dark .dark\:bg-\[\#252834\] {
-  background-color: var(--voco-accent-soft);
+[data-style="bold-blocks"] label,
+[data-style="bold-blocks"] .tracking-wider {
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  font-weight: 700;
+}
+
+[data-style="bold-blocks"] button:not(:disabled):active {
+  transform: translate(2px, 2px) !important;
+  box-shadow: 2px 2px 0 0 var(--voco-border-strong) !important;
+  transition-duration: 120ms;
+}
+
+/* ── 5. GLASS ── */
+[data-style="glass"] #root,
+[data-style="glass"] .slide-panel,
+[data-style="glass"] [data-testid="morning-note-screen"],
+[data-style="glass"] [data-testid="flashcard-practice-screen"] {
+  background-color: var(--voco-bg-page);
+  background-image:
+    radial-gradient(circle at 12% 8%, var(--voco-accent-soft), transparent 46%),
+    radial-gradient(circle at 88% 88%, var(--voco-accent-soft), transparent 48%);
+}
+
+[data-style="glass"] .bg-voco-card,
+[data-style="glass"] .voco-flashcard-face,
+[data-style="glass"] .voco-flashcard-back {
+  background-color: var(--voco-glass-card) !important;
+  border-color: var(--voco-glass-border) !important;
+  -webkit-backdrop-filter: blur(18px) saturate(135%);
+  backdrop-filter: blur(18px) saturate(135%);
+}
+
+[data-style="glass"] [role="dialog"] .bg-voco-card {
+  background-color: var(--voco-glass-card-solid) !important;
+}
+
+[data-style="glass"] .bg-voco-surface {
+  background-color: var(--voco-glass-surface) !important;
+  border-color: var(--voco-glass-border) !important;
+}
+
+[data-style="glass"] .bg-voco-accent:not(:disabled) {
+  background-image: linear-gradient(135deg, var(--voco-accent), var(--voco-accent-hover));
+}
+
+[data-style="glass"] .bg-voco-accent:disabled {
+  background-image: none !important;
+}
+
+/* Glass fallback when Reduce Effects ON, low-end device, or backdrop-filter unsupported */
+[data-style="glass"][data-glass-fallback="true"] .bg-voco-card,
+[data-style="glass"][data-glass-fallback="true"] .voco-flashcard-face,
+[data-style="glass"][data-glass-fallback="true"] .voco-flashcard-back,
+[data-style="glass"][data-reduce-effects="true"] .bg-voco-card,
+[data-style="glass"][data-reduce-effects="true"] .voco-flashcard-face,
+[data-style="glass"][data-reduce-effects="true"] .voco-flashcard-back {
+  -webkit-backdrop-filter: none !important;
+  backdrop-filter: none !important;
+  background-color: var(--voco-glass-card-solid) !important;
+}
+
+[data-style="glass"][data-glass-fallback="true"] .bg-voco-surface,
+[data-style="glass"][data-reduce-effects="true"] .bg-voco-surface {
+  -webkit-backdrop-filter: none !important;
+  backdrop-filter: none !important;
+  background-color: var(--voco-glass-surface-solid) !important;
+}
+
+@supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
+  [data-style="glass"] .bg-voco-card,
+  [data-style="glass"] .voco-flashcard-face,
+  [data-style="glass"] .voco-flashcard-back {
+    -webkit-backdrop-filter: none !important;
+    backdrop-filter: none !important;
+    background-color: var(--voco-glass-card-solid) !important;
+  }
+
+  [data-style="glass"] .bg-voco-surface {
+    background-color: var(--voco-glass-surface-solid) !important;
+  }
+}
+
+/* ── 6. PLAYFUL ── */
+html[data-style="playful"] {
+  font-size: 16.5px;
+}
+
+[data-style="playful"] div.rounded-control:not(.flex):not(.inline-flex):not(.grid),
+[data-style="playful"] label.rounded-control:not(.flex):not(.inline-flex),
+[data-style="playful"] textarea {
+  border-radius: 18px !important;
+}
+
+[data-style="playful"] button:not(:disabled):active {
+  transform: scale(var(--voco-press-scale, 0.96));
+  transition-timing-function: var(--voco-anim-ease, cubic-bezier(0.34, 1.56, 0.64, 1));
+  transition-duration: var(--voco-anim-fast, 200ms);
+}
+
+[data-style="playful"] .animate-sheet-slide-up {
+  animation-duration: 260ms;
+  animation-timing-function: cubic-bezier(0.34, 1.32, 0.64, 1);
 }
 
 /* Safe-area utility classes */
@@ -267,8 +343,27 @@
   }
 }
 
-.animate-fade-in-up {
-  animation: fadeInUp 0.25s ease-out both;
+  .animate-fade-in-up {
+  animation: fadeInUp var(--voco-anim-base, 250ms) ease-out both;
+}
+
+@keyframes scaleIn {
+  from {
+    opacity: 0;
+    transform: scale(0.96);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
+.animate-scale-in {
+  animation: scaleIn var(--voco-anim-fast, 150ms) var(--voco-anim-ease, cubic-bezier(0.22, 1, 0.36, 1)) both;
+}
+
+.animate-fade-in {
+  animation: fadeIn var(--voco-anim-fast, 150ms) ease-out both;
 }
 
 /* ─── Swipe Navigation Slides ─── */
@@ -330,17 +425,93 @@ html.dark ::-webkit-scrollbar-thumb:hover {
 }
 
 .animate-sheet-backdrop {
-  animation: sheetFadeIn 0.18s ease-out both;
+  animation: sheetFadeIn var(--voco-anim-fast, 180ms) ease-out both;
 }
 
 .animate-sheet-slide-up {
-  animation: sheetSlideUp 0.22s cubic-bezier(0.16, 1, 0.3, 1) both;
+  animation: sheetSlideUp var(--voco-anim-base, 220ms) var(--voco-anim-ease, cubic-bezier(0.16, 1, 0.3, 1)) both;
+}
+
+/* ─── Practice Flashcard 3D Flip & Slide Transitions ─── */
+.voco-flashcard-perspective {
+  perspective: 1200px;
+}
+
+.voco-flashcard-inner {
+  position: relative;
+  transform-style: preserve-3d;
+  -webkit-transform-style: preserve-3d;
+  transition: transform 320ms cubic-bezier(0.22, 1, 0.36, 1);
+  will-change: transform;
+}
+
+.voco-flashcard-inner.is-flipped {
+  transform: rotateY(180deg);
+}
+
+.voco-flashcard-face {
+  backface-visibility: hidden;
+  -webkit-backface-visibility: hidden;
+  transform: rotateY(0deg) translateZ(1px);
+  -webkit-transform: rotateY(0deg) translateZ(1px);
+  background-color: var(--voco-bg-card);
+  border-color: var(--voco-border);
+  color: var(--voco-text-primary);
+}
+
+.voco-flashcard-back {
+  backface-visibility: hidden;
+  -webkit-backface-visibility: hidden;
+  transform: rotateY(180deg) translateZ(1px);
+  -webkit-transform: rotateY(180deg) translateZ(1px);
+  background-color: var(--voco-bg-card);
+  border-color: var(--voco-border);
+  color: var(--voco-text-primary);
+}
+
+.voco-flashcard-face strong,
+.voco-flashcard-back strong {
+  color: var(--voco-text-primary) !important;
+  font-weight: 800;
+}
+
+@keyframes flashcardSlideFromRight {
+  from {
+    opacity: 0.25;
+    transform: translateX(28px);
+  }
+  to {
+    opacity: 1;
+    transform: translateX(0);
+  }
+}
+
+@keyframes flashcardSlideFromLeft {
+  from {
+    opacity: 0.25;
+    transform: translateX(-28px);
+  }
+  to {
+    opacity: 1;
+    transform: translateX(0);
+  }
+}
+
+.animate-flashcard-next {
+  animation: flashcardSlideFromRight 200ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.animate-flashcard-prev {
+  animation: flashcardSlideFromLeft 200ms cubic-bezier(0.22, 1, 0.36, 1) both;
 }
 
 @media (prefers-reduced-motion: reduce) {
   .animate-fade-in,
   .animate-fade-in-up,
-  .animate-tab-enter {
+  .animate-scale-in,
+  .animate-tab-enter,
+  .animate-flashcard-next,
+  .animate-flashcard-prev {
     animation: none !important;
     opacity: 1 !important;
     transform: none !important;
@@ -353,5 +524,15 @@ html.dark ::-webkit-scrollbar-thumb:hover {
     animation: none !important;
     transform: none !important;
     opacity: 1 !important;
+  }
+  .voco-flashcard-inner {
+    transition: none !important;
+  }
+  [data-style] button,
+  [data-style] [role="switch"] {
+    transition: none !important;
+  }
+  [data-style] button:not(:disabled):active {
+    transform: none !important;
   }
 }

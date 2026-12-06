@@ -212,16 +212,75 @@ function renderResizedCanvas(
 }
 
 /**
+ * Checks whether a Blob has non-zero size, valid image MIME type,
+ * and decodes cleanly to non-zero pixel dimensions in browser/WebView.
+ */
+export async function verifyImageBlobDecodes(
+  blob: Blob | null | undefined,
+  requireDecoderCheck: boolean = true
+): Promise<{ ok: boolean; width: number; height: number; reason?: string }> {
+  if (!blob || blob.size === 0) {
+    return { ok: false, width: 0, height: 0, reason: 'Empty image data (0 bytes)' };
+  }
+  const mime = (blob.type || '').toLowerCase();
+  if (!mime.startsWith('image/')) {
+    return { ok: false, width: 0, height: 0, reason: `Invalid MIME type (${mime || 'unknown'})` };
+  }
+
+  const hasBrowserDecoder =
+    (typeof createImageBitmap === 'function') ||
+    (typeof Image !== 'undefined' && typeof URL !== 'undefined' && typeof URL.createObjectURL === 'function');
+
+  if (!requireDecoderCheck || !hasBrowserDecoder) {
+    return { ok: true, width: 1, height: 1 };
+  }
+
+  try {
+    const decoded = await decodeImageBlob(blob);
+    const width = decoded.width;
+    const height = decoded.height;
+    decoded.cleanup();
+    if (width <= 0 || height <= 0) {
+      return { ok: false, width: 0, height: 0, reason: 'Image has zero dimensions' };
+    }
+    return { ok: true, width, height };
+  } catch (err) {
+    return {
+      ok: false,
+      width: 0,
+      height: 0,
+      reason: err instanceof Error ? err.message : 'Image could not be decoded',
+    };
+  }
+}
+
+function isHeicLikeFile(file: Blob): boolean {
+  const mime = (file.type || '').toLowerCase();
+  if (mime.includes('heic') || mime.includes('heif')) return true;
+  const maybeName = (file as { name?: string }).name || '';
+  return /\.(heic|heif)$/i.test(maybeName);
+}
+
+/**
  * Decodes an arbitrary user-picked image (JPG, PNG, WebP, HEIC if supported),
  * resizes longest side <= 1600px, re-encodes as WebP/JPEG at ~0.8 quality,
- * and creates a <= 240px thumbnail Blob for fast grid rendering.
+ * creates a <= 240px thumbnail Blob, and verifies both encoded Blobs decode cleanly before saving.
  */
 export async function processMorningImageFile(file: Blob): Promise<ProcessedMorningImage> {
   if (!file || file.size === 0) {
     throw new Error('File is empty.');
   }
 
-  const decoded = await decodeImageBlob(file);
+  let decoded: DecodedImageSource;
+  try {
+    decoded = await decodeImageBlob(file);
+  } catch (err) {
+    if (isHeicLikeFile(file)) {
+      throw new Error('HEIC/HEIF images are not supported by this device viewer.');
+    }
+    throw err;
+  }
+
   let mainCanvas: HTMLCanvasElement | null = null;
   let thumbCanvas: HTMLCanvasElement | null = null;
 
@@ -233,6 +292,16 @@ export async function processMorningImageFile(file: Blob): Promise<ProcessedMorn
     const thumb = renderResizedCanvas(decoded, MORNING_IMAGE_THUMB_DIM);
     thumbCanvas = thumb.canvas;
     const thumbnailBlob = await canvasToCompressedBlob(thumbCanvas, MORNING_IMAGE_THUMB_QUALITY);
+
+    // Post-compression integrity verification BEFORE saving to IndexedDB
+    const mainCheck = await verifyImageBlobDecodes(mainBlob, true);
+    if (!mainCheck.ok) {
+      throw new Error(mainCheck.reason || 'Compressed image failed decode verification.');
+    }
+    const thumbCheck = await verifyImageBlobDecodes(thumbnailBlob, true);
+    if (!thumbCheck.ok) {
+      throw new Error(thumbCheck.reason || 'Compressed thumbnail failed decode verification.');
+    }
 
     const contentHash = await computeBlobHash(mainBlob);
 

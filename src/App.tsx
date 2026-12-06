@@ -57,7 +57,7 @@ import {
   scheduleNativeReminders,
   syncWordsWithNativeScheduler,
   cancelAllNativeReminders,
-  scheduleTestNotification,
+  scheduleTestNotificationWithStatus,
   getNativeReminderStatus,
   checkExactAlarmPermission,
   openExactAlarmSettings,
@@ -83,6 +83,13 @@ import { SettingsTab } from './components/SettingsTab';
 import { FlashcardScreen } from './components/FlashcardScreen';
 import { StoryModal, type StoryResult } from './components/StoryModal';
 import { MorningNoteScreen } from './components/MorningNoteScreen';
+import { PracticeModePickerSheet } from './components/PracticeModePickerSheet';
+import { PracticeFlashcardScreen } from './components/PracticeFlashcardScreen';
+import {
+  createFlashcardQueue,
+  MIN_MCQ_WORDS,
+  type PracticeMode,
+} from './services/flashcardSession';
 import {
   ReminderSectionsSheet,
   type ReminderSheetMode,
@@ -93,9 +100,20 @@ import {
   sanitizeReminderSectionIds,
 } from './services/reminderSelection';
 import { initTheme, toggleTheme, setTheme as setGlobalTheme, type ThemeId } from './services/theme';
+import { initStyle, setStyle as setGlobalStyle, type StyleId } from './services/style';
 import { CheckCircle2 } from 'lucide-react';
 
 const TABS: TabId[] = ['add', 'saved', 'settings'];
+
+function notifyVocabSync(): void {
+  try {
+    if (typeof BroadcastChannel !== 'undefined') {
+      const ch = new BroadcastChannel('voco_vocab_sync');
+      ch.postMessage({ type: 'words_updated', at: Date.now() });
+      ch.close();
+    }
+  } catch {}
+}
 
 /** Minimum horizontal swipe distance in px to trigger navigation */
 const SWIPE_THRESHOLD_PX = 48;
@@ -107,6 +125,7 @@ const SWIPE_MAX_MS = 700;
 export function App() {
   // ─── UI State ───
   const [theme, setTheme] = useState<ThemeId>(() => initTheme());
+  const [appStyle, setAppStyle] = useState<StyleId>(() => initStyle());
   const [activeTab, setActiveTab] = useState<TabId>('add');
   const [successMessage, setSuccessMessage] = useState<boolean>(false);
 
@@ -133,6 +152,18 @@ export function App() {
     currentIndex: number;
     answers: { wordId: string; correct: boolean }[];
     isCompleted: boolean;
+  } | null>(null);
+  const [practicePickerContext, setPracticePickerContext] = useState<{
+    sectionId: string;
+    sectionName: string;
+    words: VocabularyWord[];
+  } | null>(null);
+  const [flashcardPracticeSession, setFlashcardPracticeSession] = useState<{
+    sectionId: string;
+    sectionName: string;
+    sourceWords: VocabularyWord[];
+    initialQueue: VocabularyWord[];
+    shuffle: boolean;
   } | null>(null);
 
   // ─── Smart Notification Queue State ───
@@ -264,26 +295,77 @@ export function App() {
     }
   }, [activeQuizSession]);
 
-  // ─── Practice All Words Handlers ───
+  // ─── Section Practice (Mode Picker + MCQ Quiz + Flashcards) ───
+  const launchMcqPracticeSession = useCallback(
+    (pool: VocabularyWord[], shuffle: boolean) => {
+      if (pool.length < MIN_MCQ_WORDS) return;
+      const ordered = shuffle ? shuffleArray(pool) : [...pool];
+      setPracticeAllSession({
+        words: ordered,
+        currentIndex: 0,
+        answers: [],
+        isCompleted: false,
+      });
+      const firstQuiz = generateFreshQuizSession(ordered[0], wordsRef.current);
+      setActiveQuizSession(firstQuiz);
+    },
+    []
+  );
+
   const handleStartPracticeAll = useCallback(() => {
-    const practicePool = activeSectionId && activeSectionId !== ALL_WORDS_SECTION_ID
-      ? wordsRef.current.filter((w) => (wordSectionMap[w.id] || []).includes(activeSectionId))
-      : wordsRef.current;
+    const targetSectionId = activeSectionId || ALL_WORDS_SECTION_ID;
+    const practicePool =
+      targetSectionId !== ALL_WORDS_SECTION_ID
+        ? wordsRef.current.filter((w) => (wordSectionMap[w.id] || []).includes(targetSectionId))
+        : wordsRef.current;
 
     if (practicePool.length === 0) {
       alert('No words in this section to practice.');
       return;
     }
-    const shuffled = shuffleArray(practicePool);
-    setPracticeAllSession({
-      words: shuffled,
-      currentIndex: 0,
-      answers: [],
-      isCompleted: false,
+
+    const sectionName =
+      targetSectionId === ALL_WORDS_SECTION_ID
+        ? 'All Words'
+        : sections.find((s) => s.id === targetSectionId)?.name || 'All Words';
+
+    setPracticePickerContext({
+      sectionId: targetSectionId,
+      sectionName,
+      words: practicePool,
     });
-    const firstQuiz = generateFreshQuizSession(shuffled[0], wordsRef.current);
-    setActiveQuizSession(firstQuiz);
-  }, [activeSectionId, wordSectionMap]);
+  }, [activeSectionId, wordSectionMap, sections]);
+
+  const handleConfirmPracticeMode = useCallback(
+    (mode: PracticeMode, shuffle: boolean) => {
+      if (!practicePickerContext) return;
+      const { sectionId, sectionName, words: pool } = practicePickerContext;
+      setPracticePickerContext(null);
+      if (pool.length === 0) return;
+
+      if (mode === 'quiz') {
+        launchMcqPracticeSession(pool, shuffle);
+      } else {
+        const queue = createFlashcardQueue(pool, shuffle);
+        setFlashcardPracticeSession({
+          sectionId,
+          sectionName,
+          sourceWords: pool,
+          initialQueue: queue,
+          shuffle,
+        });
+      }
+    },
+    [practicePickerContext, launchMcqPracticeSession]
+  );
+
+  const handleSwitchFlashcardsToQuiz = useCallback(
+    (pool: VocabularyWord[], shuffle: boolean) => {
+      setFlashcardPracticeSession(null);
+      launchMcqPracticeSession(pool, shuffle);
+    },
+    [launchMcqPracticeSession]
+  );
 
   // ─── Section CRUD Handlers ───
   const handleCreateSection = useCallback(async (name: string) => {
@@ -295,6 +377,7 @@ export function App() {
   const handleBulkWordsCommitted = useCallback(async () => {
     const updatedList = await refreshWords();
     const res = await refreshSectionsData();
+    notifyVocabSync();
 
     if (isNativeApp()) {
       const poolToSync = res?.pool ?? updatedList;
@@ -767,12 +850,31 @@ export function App() {
     };
     window.addEventListener('open-vocabulary-quiz', handleOpenQuizEvent);
 
-    // Keep notification queue fresh when resuming or when storage updates
+    // Keep notification queue & words fresh when resuming or when another tab edits/deletes
     const handleQueueSync = () => {
       refreshPendingQueue();
+      if (document.visibilityState === 'visible') {
+        refreshWords();
+        refreshSectionsData();
+      }
     };
+    const handleFocusSync = () => {
+      refreshWords();
+      refreshSectionsData();
+    };
+    let syncChannel: BroadcastChannel | null = null;
+    try {
+      if (typeof BroadcastChannel !== 'undefined') {
+        syncChannel = new BroadcastChannel('voco_vocab_sync');
+        syncChannel.onmessage = () => {
+          refreshWords();
+          refreshSectionsData();
+        };
+      }
+    } catch {}
     document.addEventListener('visibilitychange', handleQueueSync);
     window.addEventListener('storage', handleQueueSync);
+    window.addEventListener('focus', handleFocusSync);
 
     return () => {
       window.removeEventListener('online', handleOnline);
@@ -780,8 +882,25 @@ export function App() {
       window.removeEventListener('open-vocabulary-quiz', handleOpenQuizEvent);
       document.removeEventListener('visibilitychange', handleQueueSync);
       window.removeEventListener('storage', handleQueueSync);
+      window.removeEventListener('focus', handleFocusSync);
+      if (syncChannel) syncChannel.close();
     };
-  }, [refreshWords, checkUrlForQuiz, openFlashcardForWord, openQuizForWord]);
+  }, [refreshWords, refreshSectionsData, checkUrlForQuiz, openFlashcardForWord, openQuizForWord]);
+
+  // Keep open Flashcard Practice session synchronized with edits/deletes across tabs
+  useEffect(() => {
+    setFlashcardPracticeSession((prev) => {
+      if (!prev) return null;
+      const livePool =
+        prev.sectionId !== ALL_WORDS_SECTION_ID
+          ? words.filter((w) => (wordSectionMap[w.id] || []).includes(prev.sectionId))
+          : words;
+      return {
+        ...prev,
+        sourceWords: livePool,
+      };
+    });
+  }, [words, wordSectionMap]);
 
   // ─── Mobile Viewport Lock (Prevent window-level scroll offsets on soft keyboard show/hide) ───
   useEffect(() => {
@@ -1055,6 +1174,7 @@ export function App() {
       await updateWord(updated);
       await refreshWords();
       const res = await refreshSectionsData();
+      notifyVocabSync();
       if (isNativeApp() && res && res.pool.length > 0) {
         syncWordsWithNativeScheduler(res.pool).catch(() => {});
       }
@@ -1069,6 +1189,7 @@ export function App() {
       await deleteWord(id);
       const remainingWords = await refreshWords();
       const res = await refreshSectionsData();
+      notifyVocabSync();
 
       setStorageStatus({
         state: 'saved',
@@ -1102,6 +1223,7 @@ export function App() {
       await deleteWords(ids);
       const remainingWords = await refreshWords();
       const res = await refreshSectionsData();
+      notifyVocabSync();
 
       setStorageStatus({
         state: 'saved',
@@ -1267,9 +1389,13 @@ export function App() {
     }
 
     if (isNativeApp()) {
-      const scheduled = await scheduleTestNotification(nextWord);
-      if (!scheduled) {
-        alert('Could not deliver test notification. Check notification permissions.');
+      const testRes = await scheduleTestNotificationWithStatus(nextWord);
+      if (!testRes.sent) {
+        if (testRes.paused) {
+          alert(testRes.message || 'Paused due to unsolved backlog. Solve some words first.');
+        } else {
+          alert('Could not deliver test notification. Check notification permissions.');
+        }
       }
     } else {
       const sent = await dispatchWordNotification(nextWord, (w) => openFlashcardForWord(w), true);
@@ -1296,6 +1422,11 @@ export function App() {
   const handleSelectTheme = useCallback((themeId: ThemeId) => {
     setGlobalTheme(themeId);
     setTheme(themeId);
+  }, []);
+
+  const handleSelectStyle = useCallback((styleId: StyleId) => {
+    setGlobalStyle(styleId);
+    setAppStyle(styleId);
   }, []);
 
   const handleCheckBackendStatus = useCallback(async () => {
@@ -1448,7 +1579,7 @@ export function App() {
   }, [navigateToTab]);
 
   return (
-    <div className="h-full h-[100dvh] bg-[#F8FAFC] dark:bg-[#121318] flex flex-col font-sans text-slate-800 dark:text-[#F1F1F5] safe-left safe-right transition-colors duration-300 overflow-hidden w-full relative">
+    <div className="h-full h-[100dvh] bg-voco-page flex flex-col font-sans text-voco-primary safe-left safe-right transition-colors duration-300 overflow-hidden w-full relative">
       <Header
         isOnline={isOnline}
         backendStatus={backendStatus}
@@ -1476,8 +1607,8 @@ export function App() {
             <div className="max-w-2xl w-full mx-auto px-4 sm:px-6 pt-3 sm:pt-4 pb-6 sm:pb-8 space-y-3">
               {/* Small Clean Success Message */}
               {successMessage && (
-                <div className="px-3.5 py-2.5 bg-emerald-50 dark:bg-emerald-950/30 border border-emerald-200/80 dark:border-emerald-800/40 rounded-xl text-emerald-800 dark:text-emerald-300 text-xs font-semibold flex items-center space-x-2 shadow-xs transition-opacity">
-                  <CheckCircle2 className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
+                <div className="px-3.5 py-2.5 bg-voco-success-soft border border-voco-success/30 rounded-control text-voco-success text-xs font-semibold flex items-center space-x-2 shadow-xs transition-opacity">
+                  <CheckCircle2 className="w-4 h-4 text-voco-success shrink-0" />
                   <span>Word saved successfully!</span>
                 </div>
               )}
@@ -1576,6 +1707,8 @@ export function App() {
                 theme={theme}
                 onSelectTheme={handleSelectTheme}
                 onToggleTheme={handleToggleTheme}
+                appStyle={appStyle}
+                onSelectStyle={handleSelectStyle}
                 sections={sections}
                 sectionWordCounts={sectionWordCounts}
                 activeSectionId={activeSectionId}
@@ -1662,6 +1795,27 @@ export function App() {
           totalSavedWords={words.length}
           onRegenerate={handleCreateStory}
           onClose={handleCloseStory}
+        />
+      )}
+
+      {/* Practice Mode Picker Sheet (Quiz vs Flashcards) */}
+      <PracticeModePickerSheet
+        isOpen={practicePickerContext !== null}
+        sectionName={practicePickerContext?.sectionName || 'All Words'}
+        wordCount={practicePickerContext?.words.length || 0}
+        onClose={() => setPracticePickerContext(null)}
+        onStart={handleConfirmPracticeMode}
+      />
+
+      {/* Interactive Flashcard Practice Session */}
+      {flashcardPracticeSession && (
+        <PracticeFlashcardScreen
+          sectionName={flashcardPracticeSession.sectionName}
+          sourceWords={flashcardPracticeSession.sourceWords}
+          initialQueue={flashcardPracticeSession.initialQueue}
+          shuffleWords={flashcardPracticeSession.shuffle}
+          onClose={() => setFlashcardPracticeSession(null)}
+          onSwitchToQuiz={handleSwitchFlashcardsToQuiz}
         />
       )}
 

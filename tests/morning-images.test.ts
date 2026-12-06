@@ -14,6 +14,8 @@ import {
   getMorningImageRecord,
   addMorningImageFiles,
   deleteMorningImage,
+  deleteMorningImagesBatch,
+  verifyAllStoredMorningImages,
   restoreMorningImage,
   reorderMorningImage,
   clearAllMorningImages,
@@ -26,6 +28,7 @@ import {
   getOrderedMorningImages,
   formatStorageBytes,
   computeBlobHash,
+  verifyImageBlobDecodes,
   type ProcessedMorningImage,
 } from '../src/services/morningImages';
 import {
@@ -344,5 +347,72 @@ describe('Morning Note Images Storage, Shuffle, Limits & Backup', () => {
     expect(await getMorningImageCount()).toBe(1);
     await clearAllMorningImages();
     expect(await getMorningImageCount()).toBe(0);
+  });
+
+  it('8. verifyImageBlobDecodes rejects 0-byte or non-image MIME blobs before saving', async () => {
+    const empty = await verifyImageBlobDecodes(new Blob([], { type: 'image/webp' }), false);
+    expect(empty.ok).toBe(false);
+
+    const wrongMime = await verifyImageBlobDecodes(new Blob(['hello'], { type: 'text/plain' }), false);
+    expect(wrongMime.ok).toBe(false);
+
+    const valid = await verifyImageBlobDecodes(new Blob(['webpdata'], { type: 'image/webp' }), false);
+    expect(valid.ok).toBe(true);
+
+    // Rejects invalid processed output when adding files
+    const badAdd = await addMorningImageFiles(
+      [{ file: new Blob(['x'], { type: 'image/jpeg' }), name: 'broken.jpg' }],
+      undefined,
+      async () => ({
+        blob: new Blob([], { type: 'image/webp' }),
+        thumbnailBlob: new Blob(['t'], { type: 'image/webp' }),
+        width: 100,
+        height: 100,
+        mimeType: 'image/webp',
+        sizeBytes: 0,
+        contentHash: 'bad',
+      })
+    );
+    expect(badAdd.added).toHaveLength(0);
+    expect(badAdd.failedCount).toBe(1);
+    expect(badAdd.failedNames).toEqual(['broken.jpg']);
+  });
+
+  it('9. verifyAllStoredMorningImages identifies bad records and deleteMorningImagesBatch removes only confirmed IDs', async () => {
+    await addMorningImageFiles(
+      [
+        { file: new Blob(['good-1'], { type: 'image/jpeg' }), name: 'g1.jpg' },
+        { file: new Blob(['good-2'], { type: 'image/png' }), name: 'g2.png' },
+        { file: new Blob(['good-3'], { type: 'image/webp' }), name: 'g3.webp' },
+      ],
+      undefined,
+      makeMockProcessor('health')
+    );
+
+    const metasBefore = await getAllMorningImageMetas();
+    expect(metasBefore).toHaveLength(3);
+
+    // Corrupt record #2 directly in IndexedDB
+    const rawDb = await openDB('MyVocabularyDB', 3);
+    const badRec = await rawDb.get('morning_images', metasBefore[1].id);
+    badRec.blob = new Blob([], { type: 'image/webp' });
+    badRec.sizeBytes = 0;
+    await rawDb.put('morning_images', badRec);
+    rawDb.close();
+
+    const report = await verifyAllStoredMorningImages();
+    expect(report.totalChecked).toBe(3);
+    expect(report.healthyCount).toBe(2);
+    expect(report.badImages).toHaveLength(1);
+    expect(report.badImages[0].id).toBe(metasBefore[1].id);
+
+    // Nothing auto-deleted before confirmation
+    expect(await getMorningImageCount()).toBe(3);
+
+    const removed = await deleteMorningImagesBatch(report.badImages.map((b) => b.id));
+    expect(removed).toBe(1);
+    const metasAfter = await getAllMorningImageMetas();
+    expect(metasAfter).toHaveLength(2);
+    expect(metasAfter.map((m) => m.orderIndex)).toEqual([0, 1]);
   });
 });

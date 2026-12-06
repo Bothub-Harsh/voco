@@ -27,6 +27,17 @@ export interface ThemeColors {
   accentSoft: string;
   accentBorder: string;
   statusBar: string;
+  success: string;
+  successSoft: string;
+  danger: string;
+  dangerSoft: string;
+  warning: string;
+  warningSoft: string;
+  info: string;
+  infoSoft: string;
+  scrim: string;
+  onAccent: string;
+  borderStrong: string;
 }
 
 export interface ThemeDefinition {
@@ -60,6 +71,17 @@ export const THEMES: Record<ThemeId, ThemeDefinition> = {
       accentSoft: '#EEF2FF',
       accentBorder: '#C7D2FE',
       statusBar: '#F8FAFC',
+      success: '#059669',
+      successSoft: '#ECFDF5',
+      danger: '#E11D48',
+      dangerSoft: '#FFF1F2',
+      warning: '#D97706',
+      warningSoft: '#FFFBEB',
+      info: '#2563EB',
+      infoSoft: '#EFF6FF',
+      scrim: 'rgba(15, 23, 42, 0.6)',
+      onAccent: '#FFFFFF',
+      borderStrong: '#94A3B8',
     },
   },
   'midnight': {
@@ -83,6 +105,17 @@ export const THEMES: Record<ThemeId, ThemeDefinition> = {
       accentSoft: 'rgba(136, 117, 245, 0.15)',
       accentBorder: 'rgba(136, 117, 245, 0.3)',
       statusBar: '#121318',
+      success: '#28C995',
+      successSoft: 'rgba(40, 201, 149, 0.14)',
+      danger: '#F43F5E',
+      dangerSoft: 'rgba(244, 63, 94, 0.14)',
+      warning: '#FBBF24',
+      warningSoft: 'rgba(245, 158, 11, 0.14)',
+      info: '#60A5FA',
+      infoSoft: 'rgba(59, 130, 246, 0.14)',
+      scrim: 'rgba(0, 0, 0, 0.8)',
+      onAccent: '#FFFFFF',
+      borderStrong: '#4F5568',
     },
   },
   'rose': {
@@ -106,6 +139,17 @@ export const THEMES: Record<ThemeId, ThemeDefinition> = {
       accentSoft: '#FFE4E6',
       accentBorder: '#FDA4AF',
       statusBar: '#FFF1F2',
+      success: '#059669',
+      successSoft: '#ECFDF5',
+      danger: '#E11D48',
+      dangerSoft: '#FFF1F2',
+      warning: '#D97706',
+      warningSoft: '#FFFBEB',
+      info: '#2563EB',
+      infoSoft: '#EFF6FF',
+      scrim: 'rgba(15, 23, 42, 0.6)',
+      onAccent: '#FFFFFF',
+      borderStrong: '#FB7185',
     },
   },
   'nature': {
@@ -129,6 +173,17 @@ export const THEMES: Record<ThemeId, ThemeDefinition> = {
       accentSoft: '#DCFCE7',
       accentBorder: '#86EFAC',
       statusBar: '#F0FDF4',
+      success: '#059669',
+      successSoft: '#ECFDF5',
+      danger: '#E11D48',
+      dangerSoft: '#FFF1F2',
+      warning: '#D97706',
+      warningSoft: '#FFFBEB',
+      info: '#2563EB',
+      infoSoft: '#EFF6FF',
+      scrim: 'rgba(15, 23, 42, 0.6)',
+      onAccent: '#FFFFFF',
+      borderStrong: '#4ADE80',
     },
   },
   'ocean': {
@@ -152,6 +207,17 @@ export const THEMES: Record<ThemeId, ThemeDefinition> = {
       accentSoft: '#E0F2FE',
       accentBorder: '#7DD3FC',
       statusBar: '#F0F9FF',
+      success: '#059669',
+      successSoft: '#ECFDF5',
+      danger: '#E11D48',
+      dangerSoft: '#FFF1F2',
+      warning: '#D97706',
+      warningSoft: '#FFFBEB',
+      info: '#2563EB',
+      infoSoft: '#EFF6FF',
+      scrim: 'rgba(15, 23, 42, 0.6)',
+      onAccent: '#FFFFFF',
+      borderStrong: '#38BDF8',
     },
   },
   'sunset': {
@@ -175,6 +241,17 @@ export const THEMES: Record<ThemeId, ThemeDefinition> = {
       accentSoft: '#FEF3C7',
       accentBorder: '#FCD34D',
       statusBar: '#FFFBEB',
+      success: '#059669',
+      successSoft: '#ECFDF5',
+      danger: '#E11D48',
+      dangerSoft: '#FFF1F2',
+      warning: '#D97706',
+      warningSoft: '#FFFBEB',
+      info: '#2563EB',
+      infoSoft: '#EFF6FF',
+      scrim: 'rgba(15, 23, 42, 0.6)',
+      onAccent: '#FFFFFF',
+      borderStrong: '#FBBF24',
     },
   },
   'lavender': {
@@ -198,6 +275,17 @@ export const THEMES: Record<ThemeId, ThemeDefinition> = {
       accentSoft: '#F3E8FF',
       accentBorder: '#D8B4FE',
       statusBar: '#FAF5FF',
+      success: '#059669',
+      successSoft: '#ECFDF5',
+      danger: '#E11D48',
+      dangerSoft: '#FFF1F2',
+      warning: '#D97706',
+      warningSoft: '#FFFBEB',
+      info: '#2563EB',
+      infoSoft: '#EFF6FF',
+      scrim: 'rgba(15, 23, 42, 0.6)',
+      onAccent: '#FFFFFF',
+      borderStrong: '#C084FC',
     },
   },
   'amoled': {
@@ -221,6 +309,17 @@ export const THEMES: Record<ThemeId, ThemeDefinition> = {
       accentSoft: 'rgba(168, 85, 247, 0.16)',
       accentBorder: 'rgba(168, 85, 247, 0.35)',
       statusBar: '#000000',
+      success: '#34D399',
+      successSoft: 'rgba(52, 211, 153, 0.14)',
+      danger: '#F43F5E',
+      dangerSoft: 'rgba(244, 63, 94, 0.14)',
+      warning: '#FBBF24',
+      warningSoft: 'rgba(245, 158, 11, 0.14)',
+      info: '#60A5FA',
+      infoSoft: 'rgba(59, 130, 246, 0.14)',
+      scrim: 'rgba(0, 0, 0, 0.85)',
+      onAccent: '#FFFFFF',
+      borderStrong: '#3F3F4E',
     },
   },
 };
@@ -307,6 +406,42 @@ export function applyTheme(themeId: ThemeId): void {
   root.style.setProperty('--voco-accent-hover', theme.colors.accentHover);
   root.style.setProperty('--voco-accent-soft', theme.colors.accentSoft);
   root.style.setProperty('--voco-accent-border', theme.colors.accentBorder);
+  root.style.setProperty('--voco-success', theme.colors.success);
+  root.style.setProperty('--voco-success-soft', theme.colors.successSoft);
+  root.style.setProperty('--voco-danger', theme.colors.danger);
+  root.style.setProperty('--voco-danger-soft', theme.colors.dangerSoft);
+  root.style.setProperty('--voco-warning', theme.colors.warning);
+  root.style.setProperty('--voco-warning-soft', theme.colors.warningSoft);
+  root.style.setProperty('--voco-info', theme.colors.info);
+  root.style.setProperty('--voco-info-soft', theme.colors.infoSoft);
+  root.style.setProperty('--voco-scrim', theme.colors.scrim);
+  root.style.setProperty('--voco-on-accent', theme.colors.onAccent);
+  root.style.setProperty('--voco-border-strong', theme.colors.borderStrong);
+
+  // Derived theme-accurate translucent surfaces for the Glass style pack (works across all 8 themes)
+  const hexToRgb = (hex: string): [number, number, number] | null => {
+    const clean = hex.replace('#', '');
+    if (clean.length !== 6) return null;
+    const n = parseInt(clean, 16);
+    if (Number.isNaN(n)) return null;
+    return [(n >> 16) & 255, (n >> 8) & 255, n & 255];
+  };
+  const cardRgb =
+    theme.id === 'amoled'
+      ? ([22, 20, 30] as [number, number, number])
+      : (hexToRgb(theme.colors.bgCard) ?? (theme.isDark ? [27, 29, 37] : [255, 255, 255]));
+  const surfaceRgb =
+    theme.id === 'amoled'
+      ? ([30, 28, 42] as [number, number, number])
+      : (hexToRgb(theme.colors.bgSurface) ?? (theme.isDark ? [34, 37, 48] : [241, 245, 249]));
+  root.style.setProperty('--voco-glass-card', `rgba(${cardRgb[0]}, ${cardRgb[1]}, ${cardRgb[2]}, 0.72)`);
+  root.style.setProperty('--voco-glass-card-solid', `rgba(${cardRgb[0]}, ${cardRgb[1]}, ${cardRgb[2]}, 0.94)`);
+  root.style.setProperty('--voco-glass-surface', `rgba(${surfaceRgb[0]}, ${surfaceRgb[1]}, ${surfaceRgb[2]}, 0.68)`);
+  root.style.setProperty('--voco-glass-surface-solid', `rgba(${surfaceRgb[0]}, ${surfaceRgb[1]}, ${surfaceRgb[2]}, 0.92)`);
+  root.style.setProperty(
+    '--voco-glass-border',
+    theme.isDark ? 'rgba(255, 255, 255, 0.16)' : 'rgba(255, 255, 255, 0.65)'
+  );
 
   // Update meta theme-color for mobile status bar / browser chrome
   try {

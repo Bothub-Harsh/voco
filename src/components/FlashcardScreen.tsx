@@ -1,9 +1,10 @@
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect, useCallback, useRef } from 'react';
 import { createPortal } from 'react-dom';
 import { X, Volume2 } from 'lucide-react';
 import type { VocabularyWord } from '../types';
 import { speak, isTtsAvailable } from '../services/tts';
 import { FormattedMeaning } from './FormattedMeaning';
+import { acquireBodyScrollLock } from '../utils/scrollLock';
 
 interface FlashcardScreenProps {
   /** The word being shown on this flashcard */
@@ -33,6 +34,7 @@ export const FlashcardScreen: React.FC<FlashcardScreenProps> = ({
 
   const ttsAvailable = isTtsAvailable();
   const showNext = remainingCount > 0;
+  const dialogRef = useRef<HTMLDivElement>(null);
 
   // Reset flip to front whenever the active word changes
   useEffect(() => {
@@ -40,14 +42,28 @@ export const FlashcardScreen: React.FC<FlashcardScreenProps> = ({
     setIsFlipping(false);
   }, [word.id]);
 
-  // Lock body scroll while open
+  // Lock body scroll, focus dialog, & close on Escape while open
   useEffect(() => {
-    const prev = document.body.style.overflow;
-    document.body.style.overflow = 'hidden';
-    return () => {
-      document.body.style.overflow = prev;
+    const prevFocus =
+      document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    const releaseScrollLock = acquireBodyScrollLock();
+    requestAnimationFrame(() => {
+      try {
+        dialogRef.current?.focus({ preventScroll: true });
+      } catch { }
+    });
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onClose();
     };
-  }, []);
+    window.addEventListener('keydown', onKeyDown);
+    return () => {
+      releaseScrollLock();
+      window.removeEventListener('keydown', onKeyDown);
+      try {
+        prevFocus?.focus?.();
+      } catch { }
+    };
+  }, [onClose]);
 
   const handleFlip = useCallback(() => {
     if (isFlipping) return;
@@ -91,34 +107,27 @@ export const FlashcardScreen: React.FC<FlashcardScreenProps> = ({
   );
 
   const content = (
-    <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/60 backdrop-blur-sm p-0 sm:p-4 animate-fade-in">
+    <div
+      ref={dialogRef}
+      tabIndex={-1}
+      role="dialog"
+      aria-modal="true"
+      aria-label={`Flashcard for ${word.word}`}
+      className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-voco-scrim backdrop-blur-sm p-0 sm:p-4 animate-fade-in focus:outline-none"
+    >
       {/* Card container */}
       <div
-        className="w-full sm:max-w-md rounded-t-3xl sm:rounded-3xl shadow-2xl border flex flex-col transition-colors"
-        style={{
-          maxHeight: '92dvh',
-          backgroundColor: 'var(--voco-bg-card)',
-          borderColor: 'var(--voco-border)',
-        }}
+        className="w-full sm:max-w-md rounded-t-sheet sm:rounded-sheet shadow-elevated border border-voco-border bg-voco-card flex flex-col transition-colors"
+        style={{ maxHeight: '92dvh' }}
       >
         {/* Header */}
         <div className="flex items-center justify-between px-5 pt-4 pb-2.5 shrink-0">
           <div className="flex items-center gap-2">
-            <span
-              className="text-xs font-bold px-2.5 py-1 rounded-full border transition-colors"
-              style={{
-                backgroundColor: 'var(--voco-accent-soft)',
-                borderColor: 'var(--voco-accent-border)',
-                color: 'var(--voco-accent)',
-              }}
-            >
+            <span className="text-xs font-bold px-2.5 py-1 rounded-pill border border-voco-accent-border bg-voco-accent-soft text-voco-accent transition-colors">
               📖 Flashcard
             </span>
             {remainingCount > 0 && (
-              <span
-                className="text-xs font-bold transition-colors"
-                style={{ color: 'var(--voco-text-muted)' }}
-              >
+              <span className="text-xs font-bold text-voco-muted transition-colors">
                 +{remainingCount} more
               </span>
             )}
@@ -126,8 +135,7 @@ export const FlashcardScreen: React.FC<FlashcardScreenProps> = ({
           <button
             type="button"
             onClick={onClose}
-            className="w-8 h-8 rounded-full flex items-center justify-center transition-colors"
-            style={{ color: 'var(--voco-text-muted)' }}
+            className="min-w-[44px] min-h-[44px] -mr-2 rounded-control flex items-center justify-center text-voco-muted hover:text-voco-primary hover:bg-voco-surface transition-colors"
             aria-label="Close"
           >
             <X className="w-4 h-4" />
@@ -143,7 +151,7 @@ export const FlashcardScreen: React.FC<FlashcardScreenProps> = ({
             onClick={handleFlip}
           >
             <div
-              className="relative w-full rounded-2xl transition-transform duration-500 ease-out"
+              className="relative w-full rounded-card transition-transform duration-500 ease-out"
               style={{
                 transformStyle: 'preserve-3d',
                 transform: isFlipped ? 'rotateY(180deg)' : 'rotateY(0deg)',
@@ -151,27 +159,18 @@ export const FlashcardScreen: React.FC<FlashcardScreenProps> = ({
             >
               {/* ── FRONT FACE (Word + Question + Tap to reveal hint) ── */}
               <div
-                className={`w-full min-h-[200px] rounded-2xl p-6 border shadow-sm flex flex-col items-center justify-center text-center transition-colors ${
-                  isFlipped ? 'pointer-events-none' : ''
-                }`}
+                className={`w-full min-h-[200px] rounded-card p-6 border border-voco-border bg-voco-surface shadow-card flex flex-col items-center justify-center text-center transition-colors ${isFlipped ? 'pointer-events-none' : ''
+                  }`}
                 style={{
                   backfaceVisibility: 'hidden',
                   WebkitBackfaceVisibility: 'hidden',
-                  backgroundColor: 'var(--voco-bg-surface)',
-                  borderColor: 'var(--voco-border)',
                 }}
               >
-                <p
-                  className="text-3xl sm:text-4xl font-extrabold tracking-tight leading-tight transition-colors"
-                  style={{ color: 'var(--voco-text-primary)' }}
-                >
+                <p className="text-3xl sm:text-4xl font-extrabold font-display tracking-tight leading-tight text-voco-primary transition-colors">
                   {word.word}
                 </p>
 
-                <p
-                  className="text-sm font-semibold mt-2 transition-colors"
-                  style={{ color: 'var(--voco-text-muted)' }}
-                >
+                <p className="text-sm font-semibold mt-2 text-voco-muted transition-colors">
                   What does this word mean?
                 </p>
 
@@ -180,8 +179,7 @@ export const FlashcardScreen: React.FC<FlashcardScreenProps> = ({
                     type="button"
                     onClick={handleSpeak}
                     disabled={isSpeaking}
-                    className="mt-3 inline-flex items-center gap-1.5 text-xs font-semibold transition-colors disabled:opacity-50"
-                    style={{ color: 'var(--voco-accent)' }}
+                    className="mt-3 min-h-[44px] px-3 inline-flex items-center gap-1.5 text-xs font-semibold text-voco-accent transition-colors disabled:opacity-50"
                     aria-label="Pronounce word"
                   >
                     <Volume2 className="w-3.5 h-3.5" />
@@ -189,44 +187,28 @@ export const FlashcardScreen: React.FC<FlashcardScreenProps> = ({
                   </button>
                 )}
 
-                <div
-                  className="mt-4 px-3.5 py-1.5 rounded-full border text-xs font-bold transition-colors"
-                  style={{
-                    backgroundColor: 'var(--voco-accent-soft)',
-                    borderColor: 'var(--voco-accent-border)',
-                    color: 'var(--voco-accent)',
-                  }}
-                >
+                <div className="mt-4 px-3.5 py-1.5 rounded-pill border border-voco-accent-border bg-voco-accent-soft text-voco-accent text-xs font-bold transition-colors">
                   👆 Tap card to reveal answer
                 </div>
               </div>
 
               {/* ── BACK FACE (Saved English & Hindi Meanings + Example) ── */}
               <div
-                className={`absolute inset-0 w-full min-h-[200px] rounded-2xl p-5 border shadow-sm flex flex-col justify-between overflow-y-auto transition-colors ${
-                  !isFlipped ? 'pointer-events-none' : ''
-                }`}
+                className={`absolute inset-0 w-full min-h-[200px] rounded-card p-5 border border-voco-border bg-voco-surface shadow-card flex flex-col justify-between overflow-y-auto transition-colors ${!isFlipped ? 'pointer-events-none' : ''
+                  }`}
                 style={{
                   backfaceVisibility: 'hidden',
                   WebkitBackfaceVisibility: 'hidden',
                   transform: 'rotateY(180deg)',
-                  backgroundColor: 'var(--voco-bg-surface)',
-                  borderColor: 'var(--voco-border)',
                 }}
               >
                 <div className="space-y-3 text-left">
                   {/* English Meaning */}
                   <div>
-                    <span
-                      className="text-[10px] font-extrabold tracking-wider uppercase transition-colors"
-                      style={{ color: 'var(--voco-text-muted)' }}
-                    >
+                    <span className="text-[10px] font-extrabold tracking-wider uppercase text-voco-muted transition-colors">
                       English Meaning
                     </span>
-                    <div
-                      className="text-sm sm:text-[15px] font-bold mt-0.5 leading-snug transition-colors"
-                      style={{ color: 'var(--voco-text-primary)' }}
-                    >
+                    <div className="text-sm sm:text-[15px] font-bold mt-0.5 leading-snug text-voco-primary transition-colors">
                       <FormattedMeaning text={word.meaning} targetWord={word.word} />
                     </div>
                   </div>
@@ -234,15 +216,12 @@ export const FlashcardScreen: React.FC<FlashcardScreenProps> = ({
                   {/* Hindi Meaning (if available) */}
                   {word.hindiMeaning && word.hindiMeaning.trim() && (
                     <div>
-                      <span
-                        className="text-[10px] font-extrabold tracking-wider uppercase transition-colors"
-                        style={{ color: 'var(--voco-text-muted)' }}
-                      >
+                      <span className="text-[10px] font-extrabold tracking-wider uppercase text-voco-muted transition-colors">
                         Hindi Meaning
                       </span>
                       <p
-                        className="text-sm font-semibold mt-0.5 leading-snug transition-colors"
-                        style={{ color: 'var(--voco-text-primary)' }}
+                        lang="hi"
+                        className="text-sm font-hindi font-semibold mt-0.5 leading-snug text-voco-primary transition-colors"
                       >
                         <FormattedMeaning text={word.hindiMeaning} targetWord={word.word} />
                       </p>
@@ -251,33 +230,18 @@ export const FlashcardScreen: React.FC<FlashcardScreenProps> = ({
 
                   {/* Example (if available) */}
                   {word.example && word.example.trim() && (
-                    <div
-                      className="rounded-xl p-2.5 border transition-colors"
-                      style={{
-                        backgroundColor: 'var(--voco-bg-page)',
-                        borderColor: 'var(--voco-border-subtle)',
-                      }}
-                    >
-                      <span
-                        className="text-[10px] font-extrabold tracking-wider uppercase transition-colors"
-                        style={{ color: 'var(--voco-text-muted)' }}
-                      >
+                    <div className="rounded-control p-2.5 border border-voco-border-subtle bg-voco-page transition-colors">
+                      <span className="text-[10px] font-extrabold tracking-wider uppercase text-voco-muted transition-colors">
                         Example
                       </span>
-                      <p
-                        className="text-xs sm:text-sm italic mt-0.5 leading-relaxed transition-colors"
-                        style={{ color: 'var(--voco-text-secondary)' }}
-                      >
+                      <p className="text-xs sm:text-sm italic mt-0.5 leading-relaxed text-voco-secondary transition-colors">
                         <FormattedMeaning text={`"${word.example.trim()}"`} targetWord={word.word} />
                       </p>
                     </div>
                   )}
                 </div>
 
-                <p
-                  className="text-center text-[11px] font-semibold mt-2 transition-colors"
-                  style={{ color: 'var(--voco-text-muted)' }}
-                >
+                <p className="text-center text-[11px] font-semibold mt-2 text-voco-muted transition-colors">
                   👆 Tap card to flip back
                 </p>
               </div>
@@ -289,14 +253,14 @@ export const FlashcardScreen: React.FC<FlashcardScreenProps> = ({
             <button
               type="button"
               onClick={handleDontRemember}
-              className="flex-1 py-3 px-3 rounded-2xl border-2 border-slate-300 dark:border-[#3E4452] text-slate-800 dark:text-[#F1F1F5] font-bold text-sm bg-white dark:bg-[#252834] hover:bg-slate-50 dark:hover:bg-[#2E3240] transition-all active:scale-95 shadow-xs"
+              className="flex-1 min-h-[44px] py-3 px-3 rounded-card border-2 border-voco-border text-voco-primary font-bold text-sm bg-voco-card hover:bg-voco-surface transition-all active:scale-95 shadow-card"
             >
-              Don't Remember
+              Don&apos;t Remember
             </button>
             <button
               type="button"
               onClick={handleRememberClick}
-              className="flex-1 py-3 px-3 rounded-2xl border-2 border-emerald-400 dark:border-emerald-600 text-emerald-700 dark:text-emerald-400 font-bold text-sm bg-emerald-50 dark:bg-emerald-950/30 hover:bg-emerald-100 dark:hover:bg-emerald-900/30 transition-all active:scale-95 shadow-xs"
+              className="flex-1 min-h-[44px] py-3 px-3 rounded-card border-2 border-voco-success text-voco-success font-bold text-sm bg-voco-success-soft hover:brightness-95 transition-all active:scale-95 shadow-card"
             >
               Remember
             </button>
@@ -308,11 +272,7 @@ export const FlashcardScreen: React.FC<FlashcardScreenProps> = ({
               <button
                 type="button"
                 onClick={onNext}
-                className="w-full py-3.5 px-4 font-bold text-sm rounded-2xl transition-all shadow-md active:scale-95 flex items-center justify-center gap-1.5"
-                style={{
-                  backgroundColor: 'var(--voco-accent)',
-                  color: '#FFFFFF',
-                }}
+                className="w-full min-h-[44px] py-3.5 px-4 bg-voco-accent hover:bg-voco-accent-hover text-voco-on-accent font-bold text-sm rounded-card transition-all shadow-card active:scale-95 flex items-center justify-center gap-1.5"
               >
                 <span>Next</span>
               </button>
@@ -320,11 +280,7 @@ export const FlashcardScreen: React.FC<FlashcardScreenProps> = ({
               <button
                 type="button"
                 onClick={onClose}
-                className="w-full py-3.5 px-4 font-bold text-sm rounded-2xl transition-all shadow-md active:scale-95 flex items-center justify-center"
-                style={{
-                  backgroundColor: 'var(--voco-accent)',
-                  color: '#FFFFFF',
-                }}
+                className="w-full min-h-[44px] py-3.5 px-4 bg-voco-accent hover:bg-voco-accent-hover text-voco-on-accent font-bold text-sm rounded-card transition-all shadow-card active:scale-95 flex items-center justify-center"
               >
                 Close
               </button>

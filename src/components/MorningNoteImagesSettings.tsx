@@ -9,17 +9,27 @@ import {
   Loader2,
   Undo2,
   X,
+  ImageOff,
+  ShieldCheck,
 } from 'lucide-react';
 import type { MorningImageMeta, MorningImageRecord } from '../types';
 import {
   getAllMorningImageMetas,
+  getMorningImageRecord,
   addMorningImageFiles,
   deleteMorningImage,
+  deleteMorningImagesBatch,
+  verifyAllStoredMorningImages,
   restoreMorningImage,
   reorderMorningImage,
   MORNING_IMAGES_UPDATED_EVENT,
+  type StoredMorningImageHealth,
 } from '../db/indexedDb';
-import { MAX_MORNING_IMAGES, formatStorageBytes } from '../services/morningImages';
+import {
+  MAX_MORNING_IMAGES,
+  formatStorageBytes,
+  createThumbnailFromBlob,
+} from '../services/morningImages';
 
 interface MorningNoteImagesSettingsProps {
   shuffleImages: boolean;
@@ -43,42 +53,73 @@ export const MorningNoteImagesSettings: React.FC<MorningNoteImagesSettingsProps>
 
   const [undoRecord, setUndoRecord] = useState<MorningImageRecord | null>(null);
   const undoTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const [failedThumbIds, setFailedThumbIds] = useState<Set<string>>(() => new Set());
+  const retriedThumbIdsRef = useRef<Set<string>>(new Set());
 
-  // Sync object URLs strictly to current thumbnail list and revoke stale ones
-  const syncThumbUrls = useCallback((metas: MorningImageMeta[]) => {
+  const [isCheckingImages, setIsCheckingImages] = useState(false);
+  const [checkStatusMessage, setCheckStatusMessage] = useState<string | null>(null);
+  const [badImagesReport, setBadImagesReport] = useState<StoredMorningImageHealth[]>([]);
+  const [confirmCleanBad, setConfirmCleanBad] = useState(false);
+
+  // Sync object URLs strictly to current thumbnail list and revoke stale ones safely
+  const syncThumbUrls = useCallback((metas: MorningImageMeta[], forceRecreate: boolean = false) => {
     const nextUrls: Record<string, string> = {};
     const prevUrls = thumbUrlsRef.current;
     const validIds = new Set(metas.map((m) => m.id));
+    const toRevoke: string[] = [];
 
-    // Revoke any URL no longer in metas
     for (const [id, url] of Object.entries(prevUrls)) {
-      if (!validIds.has(id)) {
-        try {
-          URL.revokeObjectURL(url);
-        } catch {}
+      if (!validIds.has(id) || forceRecreate) {
+        toRevoke.push(url);
       } else {
         nextUrls[id] = url;
       }
     }
 
-    // Create URLs for new thumbnails only
+    const broken: string[] = [];
+    // Create URLs for valid thumbnails only
     for (const meta of metas) {
-      if (!nextUrls[meta.id] && meta.thumbnailBlob) {
-        try {
-          nextUrls[meta.id] = URL.createObjectURL(meta.thumbnailBlob);
-        } catch {}
+      if (!nextUrls[meta.id]) {
+        const mime = (meta.thumbnailBlob?.type || '').toLowerCase();
+        if (meta.thumbnailBlob && meta.thumbnailBlob.size > 0 && (!mime || mime.startsWith('image/'))) {
+          try {
+            nextUrls[meta.id] = URL.createObjectURL(meta.thumbnailBlob);
+          } catch {
+            broken.push(meta.id);
+          }
+        } else {
+          broken.push(meta.id);
+        }
       }
     }
 
     thumbUrlsRef.current = nextUrls;
     setThumbUrls(nextUrls);
+    setFailedThumbIds((prev) => {
+      const next = new Set<string>();
+      for (const id of prev) {
+        if (validIds.has(id) && !forceRecreate) next.add(id);
+      }
+      for (const id of broken) next.add(id);
+      return next;
+    });
+
+    if (toRevoke.length > 0) {
+      setTimeout(() => {
+        for (const url of toRevoke) {
+          try {
+            URL.revokeObjectURL(url);
+          } catch {}
+        }
+      }, 50);
+    }
   }, []);
 
   const loadImages = useCallback(async () => {
     try {
       const metas = await getAllMorningImageMetas();
       setImages(metas);
-      syncThumbUrls(metas);
+      syncThumbUrls(metas, false);
     } catch {
       // Ignore transient read error
     }
@@ -86,9 +127,21 @@ export const MorningNoteImagesSettings: React.FC<MorningNoteImagesSettingsProps>
 
   useEffect(() => {
     loadImages();
+    const handleResume = () => {
+      if (document.visibilityState === 'visible') {
+        getAllMorningImageMetas()
+          .then((metas) => {
+            setImages(metas);
+            syncThumbUrls(metas, true);
+          })
+          .catch(() => {});
+      }
+    };
     window.addEventListener(MORNING_IMAGES_UPDATED_EVENT, loadImages);
+    document.addEventListener('visibilitychange', handleResume);
     return () => {
       window.removeEventListener(MORNING_IMAGES_UPDATED_EVENT, loadImages);
+      document.removeEventListener('visibilitychange', handleResume);
       for (const url of Object.values(thumbUrlsRef.current)) {
         try {
           URL.revokeObjectURL(url);
@@ -99,7 +152,7 @@ export const MorningNoteImagesSettings: React.FC<MorningNoteImagesSettingsProps>
         clearTimeout(undoTimerRef.current);
       }
     };
-  }, [loadImages]);
+  }, [loadImages, syncThumbUrls]);
 
   const totalBytes = images.reduce(
     (sum, img) => sum + (img.sizeBytes || 0) + (img.thumbnailBlob?.size || 0),
@@ -152,16 +205,21 @@ export const MorningNoteImagesSettings: React.FC<MorningNoteImagesSettingsProps>
       }
 
       if (result.failedCount > 0) {
+        const shownNames = result.failedNames.slice(0, 5);
+        const extraCount = result.failedNames.length - shownNames.length;
         const namesPreview =
-          result.failedNames.length <= 3
-            ? ` (${result.failedNames.join(', ')})`
+          shownNames.length > 0
+            ? ` (${shownNames.join(', ')}${extraCount > 0 ? `, +${extraCount} more` : ''})`
             : '';
+        const hasHeic = result.failedNames.some((n) => /\.(heic|heif)$/i.test(n));
         notices.push(
           `${result.failedCount} ${
             result.failedCount === 1 ? 'image' : 'images'
           } could not be decoded and ${
             result.failedCount === 1 ? 'was' : 'were'
-          } skipped${namesPreview}.`
+          } skipped${namesPreview}.${
+            hasHeic ? ' Convert HEIC photos to JPG/PNG/WebP if this phone cannot decode HEIC.' : ''
+          }`
         );
       }
 
@@ -235,6 +293,82 @@ export const MorningNoteImagesSettings: React.FC<MorningNoteImagesSettingsProps>
     }
   };
 
+  const handleThumbError = useCallback(async (id: string) => {
+    if (!retriedThumbIdsRef.current.has(id)) {
+      retriedThumbIdsRef.current.add(id);
+      try {
+        const rec = await getMorningImageRecord(id);
+        if (rec?.blob && rec.blob.size > 0) {
+          const regenThumb = await createThumbnailFromBlob(rec.blob);
+          const freshUrl = URL.createObjectURL(regenThumb);
+          const prev = thumbUrlsRef.current[id];
+          thumbUrlsRef.current = { ...thumbUrlsRef.current, [id]: freshUrl };
+          setThumbUrls(thumbUrlsRef.current);
+          if (prev) {
+            setTimeout(() => {
+              try {
+                URL.revokeObjectURL(prev);
+              } catch {}
+            }, 50);
+          }
+          return;
+        }
+      } catch {
+        // Fall through to mark tile unreadable
+      }
+    }
+    setFailedThumbIds((prev) => {
+      const next = new Set(prev);
+      next.add(id);
+      return next;
+    });
+  }, []);
+
+  const handleCheckImages = async () => {
+    setErrorBanner(null);
+    setCheckStatusMessage(null);
+    setBadImagesReport([]);
+    setConfirmCleanBad(false);
+    setIsCheckingImages(true);
+    try {
+      const report = await verifyAllStoredMorningImages((cur, tot) => {
+        setProgressText(`Checking image ${cur} of ${tot}...`);
+      });
+      if (report.badImages.length === 0) {
+        setCheckStatusMessage(
+          `All ${report.totalChecked} ${report.totalChecked === 1 ? 'image is' : 'images are'} readable.`
+        );
+      } else {
+        setBadImagesReport(report.badImages);
+        setFailedThumbIds((prev) => {
+          const next = new Set(prev);
+          for (const bad of report.badImages) next.add(bad.id);
+          return next;
+        });
+      }
+    } catch (err) {
+      setErrorBanner(err instanceof Error ? err.message : 'Could not check images.');
+    } finally {
+      setIsCheckingImages(false);
+      setProgressText(null);
+    }
+  };
+
+  const handleConfirmRemoveBadImages = async () => {
+    if (badImagesReport.length === 0) return;
+    try {
+      const removed = await deleteMorningImagesBatch(badImagesReport.map((b) => b.id));
+      setBadImagesReport([]);
+      setConfirmCleanBad(false);
+      setCheckStatusMessage(
+        `Removed ${removed} unreadable ${removed === 1 ? 'image' : 'images'}.`
+      );
+      await loadImages();
+    } catch (err) {
+      setErrorBanner(err instanceof Error ? err.message : 'Could not remove bad images.');
+    }
+  };
+
   return (
     <div
       className="pt-2.5 border-t space-y-2.5"
@@ -297,7 +431,7 @@ export const MorningNoteImagesSettings: React.FC<MorningNoteImagesSettingsProps>
       />
 
       {/* Processing Progress Banner */}
-      {isProcessing && (
+      {(isProcessing || isCheckingImages) && (
         <div
           className="px-3 py-2 rounded-xl border text-xs font-medium flex items-center gap-2"
           style={{
@@ -312,20 +446,90 @@ export const MorningNoteImagesSettings: React.FC<MorningNoteImagesSettingsProps>
         </div>
       )}
 
+      {/* Check Images Results & Remove Bad Images Confirmation */}
+      {checkStatusMessage && (
+        <div
+          className="px-3 py-1.5 rounded-control border text-xs font-medium flex items-center justify-between gap-2 bg-voco-success-soft border-voco-success/35 text-voco-success"
+          data-testid="morning-images-check-ok"
+        >
+          <span className="flex items-center gap-1.5">
+            <ShieldCheck className="w-4 h-4 shrink-0" />
+            <span>{checkStatusMessage}</span>
+          </span>
+          <button
+            type="button"
+            onClick={() => setCheckStatusMessage(null)}
+            className="min-w-[44px] min-h-[44px] -mr-2 flex items-center justify-center rounded-control cursor-pointer"
+            aria-label="Dismiss check result"
+          >
+            <X className="w-3.5 h-3.5" />
+          </button>
+        </div>
+      )}
+
+      {badImagesReport.length > 0 && (
+        <div
+          className="p-2.5 rounded-control border text-xs space-y-2 bg-voco-danger-soft border-voco-danger/35 text-voco-danger"
+          data-testid="morning-images-bad-report"
+        >
+          <div className="flex items-start gap-2">
+            <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
+            <div className="min-w-0">
+              <p className="font-bold leading-snug">
+                {badImagesReport.length} unreadable{' '}
+                {badImagesReport.length === 1 ? 'image' : 'images'} found (
+                {badImagesReport.map((b) => `#${b.orderIndex + 1}`).join(', ')})
+              </p>
+              <p className="text-[11px] opacity-90 mt-0.5">
+                Removing them cleans up broken slides without touching words or other images.
+              </p>
+            </div>
+          </div>
+          {!confirmCleanBad ? (
+            <button
+              type="button"
+              onClick={() => setConfirmCleanBad(true)}
+              data-testid="morning-images-remove-bad-btn"
+              className="min-h-[44px] px-3 py-1.5 rounded-control bg-voco-danger hover:opacity-90 text-voco-on-accent font-bold text-xs cursor-pointer"
+            >
+              Remove bad images
+            </button>
+          ) : (
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() => setConfirmCleanBad(false)}
+                className="min-h-[44px] px-3 py-1.5 rounded-control border border-voco-danger/40 font-semibold text-xs cursor-pointer"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                onClick={handleConfirmRemoveBadImages}
+                data-testid="morning-images-confirm-remove-bad-btn"
+                className="min-h-[44px] px-3 py-1.5 rounded-control bg-voco-danger hover:opacity-90 text-voco-on-accent font-bold text-xs cursor-pointer"
+              >
+                Confirm remove ({badImagesReport.length})
+              </button>
+            </div>
+          )}
+        </div>
+      )}
+
       {/* Error / Limit / Decode Failure Banner */}
       {errorBanner && (
         <div
-          className="p-2.5 rounded-xl border text-xs flex items-start justify-between gap-2 bg-rose-50 dark:bg-rose-950/30 border-rose-200/80 dark:border-rose-800/50 text-rose-700 dark:text-rose-300"
+          className="px-3 py-1.5 rounded-control border text-xs flex items-center justify-between gap-2 bg-voco-danger-soft border-voco-danger/35 text-voco-danger"
           data-testid="morning-images-error"
         >
-          <div className="flex items-start gap-2 min-w-0">
+          <div className="flex items-start gap-2 min-w-0 py-1">
             <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
             <span className="leading-snug">{errorBanner}</span>
           </div>
           <button
             type="button"
             onClick={() => setErrorBanner(null)}
-            className="p-1 rounded-lg hover:bg-rose-100 dark:hover:bg-rose-900/40 shrink-0 cursor-pointer"
+            className="min-w-[44px] min-h-[44px] -mr-2 flex items-center justify-center rounded-control hover:bg-voco-danger/10 shrink-0 cursor-pointer"
             aria-label="Dismiss message"
           >
             <X className="w-3.5 h-3.5" />
@@ -386,12 +590,25 @@ export const MorningNoteImagesSettings: React.FC<MorningNoteImagesSettingsProps>
                 borderColor: 'var(--voco-border)',
               }}
             >
-              {/* Square Thumbnail */}
+              {/* Square Thumbnail with Visible Error Fallback */}
               <div className="relative aspect-square w-full overflow-hidden">
-                {url ? (
+                {failedThumbIds.has(img.id) ? (
+                  <div
+                    data-testid={`morning-image-tile-error-${idx}`}
+                    className="w-full h-full flex flex-col items-center justify-center p-2 text-center gap-1"
+                    style={{
+                      backgroundColor: 'var(--voco-bg-card)',
+                      color: 'var(--voco-text-muted)',
+                    }}
+                  >
+                    <ImageOff className="w-5 h-5" />
+                    <span className="text-[10px] font-bold leading-tight">Unreadable</span>
+                  </div>
+                ) : url ? (
                   <img
                     src={url}
                     alt={`Morning image ${idx + 1}`}
+                    onError={() => handleThumbError(img.id)}
                     className="w-full h-full object-cover block"
                     loading="lazy"
                   />
@@ -417,7 +634,7 @@ export const MorningNoteImagesSettings: React.FC<MorningNoteImagesSettingsProps>
                   aria-label={`Delete image ${idx + 1}`}
                   className="absolute top-0 right-0 min-w-[44px] min-h-[44px] flex items-start justify-end p-1.5 cursor-pointer"
                 >
-                  <span className="w-7 h-7 rounded-full bg-black/70 text-white flex items-center justify-center shadow-xs hover:bg-rose-600 transition-colors">
+                  <span className="w-7 h-7 rounded-pill bg-voco-scrim text-voco-on-accent flex items-center justify-center shadow-card hover:bg-voco-danger transition-colors">
                     <Trash2 className="w-3.5 h-3.5" />
                   </span>
                 </button>
@@ -490,6 +707,27 @@ export const MorningNoteImagesSettings: React.FC<MorningNoteImagesSettingsProps>
           </span>
         </button>
       </div>
+
+      {/* Check stored images action */}
+      {images.length > 0 && (
+        <div className="flex justify-end">
+          <button
+            type="button"
+            onClick={handleCheckImages}
+            disabled={isCheckingImages || isProcessing}
+            data-testid="morning-images-check-btn"
+            className="min-h-[44px] px-3 py-1.5 rounded-xl border text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+            style={{
+              backgroundColor: 'var(--voco-bg-card)',
+              borderColor: 'var(--voco-border)',
+              color: 'var(--voco-text-secondary)',
+            }}
+          >
+            <ShieldCheck className="w-3.5 h-3.5" style={{ color: 'var(--voco-accent)' }} />
+            <span>Check images</span>
+          </button>
+        </div>
+      )}
 
       {/* Shuffle Toggle Row */}
       <label
