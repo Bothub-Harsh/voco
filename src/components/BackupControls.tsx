@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState, useCallback } from 'react';
+import React, { Suspense, lazy, useEffect, useRef, useState, useCallback } from 'react';
 import { Download, Upload, FileText, AlertCircle, CheckCircle2, X, Image as ImageIcon } from 'lucide-react';
 import { Capacitor } from '@capacitor/core';
 import {
@@ -10,7 +10,7 @@ import {
 import { formatStorageBytes } from '../services/morningImages';
 import { VocoScheduler } from '../services/notifications';
 import type { WordSection } from '../types';
-import { BulkAddModal } from './BulkAddModal';
+const BulkAddModal = lazy(() => import('./BulkAddModal'));
 
 interface BackupControlsProps {
   totalWords: number;
@@ -33,6 +33,7 @@ export const BackupControls: React.FC<BackupControlsProps> = ({
 }) => {
   const fileInputRef = useRef<HTMLInputElement>(null);
   const [showBulkModal, setShowBulkModal] = useState(false);
+  const [hasOpenedBulkModal, setHasOpenedBulkModal] = useState(false);
   const [importSummary, setImportSummary] = useState<string | null>(null);
   const [importError, setImportError] = useState<string | null>(null);
   const [isExporting, setIsExporting] = useState(false);
@@ -69,8 +70,7 @@ export const BackupControls: React.FC<BackupControlsProps> = ({
     if (exportingImages) {
       const approxSize = formatStorageBytes(estimatedJsonImageBytes);
       const confirmed = window.confirm(
-        `This backup includes ${imageStats.count} Morning Note ${
-          imageStats.count === 1 ? 'image' : 'images'
+        `This backup includes ${imageStats.count} Morning Note ${imageStats.count === 1 ? 'image' : 'images'
         } (about ${approxSize} added to the backup file). Large files may take a moment to export. Continue?`
       );
       if (!confirmed) return;
@@ -163,33 +163,27 @@ export const BackupControls: React.FC<BackupControlsProps> = ({
         const result = await importBackupJson(text);
         await onRefreshWords();
 
-        let summaryMsg = `Successfully imported ${result.importedCount} word${
-          result.importedCount === 1 ? '' : 's'
-        }.`;
+        let summaryMsg = `Successfully imported ${result.importedCount} word${result.importedCount === 1 ? '' : 's'
+          }.`;
         if (result.sectionsImported && result.sectionsImported > 0) {
-          summaryMsg += ` ${result.sectionsImported} section${
-            result.sectionsImported === 1 ? '' : 's'
-          } imported.`;
+          summaryMsg += ` ${result.sectionsImported} section${result.sectionsImported === 1 ? '' : 's'
+            } imported.`;
         }
         if (result.imagesImported && result.imagesImported > 0) {
-          summaryMsg += ` ${result.imagesImported} morning image${
-            result.imagesImported === 1 ? '' : 's'
-          } imported.`;
+          summaryMsg += ` ${result.imagesImported} morning image${result.imagesImported === 1 ? '' : 's'
+            } imported.`;
         }
         if (result.imagesSkipped && result.imagesSkipped > 0) {
-          summaryMsg += ` ${result.imagesSkipped} image${
-            result.imagesSkipped === 1 ? '' : 's'
-          } skipped${result.imageLimitReached ? ' (limit/duplicate)' : ' (already saved)'}.`;
+          summaryMsg += ` ${result.imagesSkipped} image${result.imagesSkipped === 1 ? '' : 's'
+            } skipped${result.imageLimitReached ? ' (limit/duplicate)' : ' (already saved)'}.`;
         }
         if (result.skippedCount > 0) {
-          summaryMsg += ` ${result.skippedCount} duplicate${
-            result.skippedCount === 1 ? '' : 's'
-          } skipped.`;
+          summaryMsg += ` ${result.skippedCount} duplicate${result.skippedCount === 1 ? '' : 's'
+            } skipped.`;
         }
         if (result.errors.length > 0) {
-          summaryMsg += ` ${result.errors.length} invalid item${
-            result.errors.length === 1 ? '' : 's'
-          } ignored.`;
+          summaryMsg += ` ${result.errors.length} invalid item${result.errors.length === 1 ? '' : 's'
+            } ignored.`;
         }
 
         await refreshImageStats();
@@ -282,7 +276,10 @@ export const BackupControls: React.FC<BackupControlsProps> = ({
 
         <button
           type="button"
-          onClick={() => setShowBulkModal(true)}
+          onClick={() => {
+            setHasOpenedBulkModal(true);
+            setShowBulkModal(true);
+          }}
           className="flex flex-col items-center justify-center min-h-[44px] p-3 rounded-card border border-voco-accent-border hover:border-voco-accent bg-voco-accent-soft hover:brightness-95 active:scale-[0.98] transition-all shadow-card group"
           title="Add multiple words by typing or pasting a list"
         >
@@ -369,17 +366,29 @@ export const BackupControls: React.FC<BackupControlsProps> = ({
           </button>
         </div>
       )}
-      {/* Bulk Add Modal */}
-      <BulkAddModal
-        isOpen={showBulkModal}
-        onClose={() => setShowBulkModal(false)}
-        onWordsAdded={onRefreshWords}
-        sections={sections}
-        sectionWordCounts={sectionWordCounts}
-        defaultSectionId={defaultSectionId}
-        onCreateSection={onCreateSection}
-        totalWordsCount={totalWords}
-      />
+      {/* Bulk Add Modal (Lazy) */}
+      {hasOpenedBulkModal && (
+        <Suspense
+          fallback={
+            showBulkModal ? (
+              <div className="fixed inset-0 z-50 bg-voco-scrim flex items-center justify-center">
+                <div className="w-7 h-7 rounded-pill border-2 border-voco-accent border-t-transparent animate-spin" />
+              </div>
+            ) : null
+          }
+        >
+          <BulkAddModal
+            isOpen={showBulkModal}
+            onClose={() => setShowBulkModal(false)}
+            onWordsAdded={onRefreshWords}
+            sections={sections}
+            sectionWordCounts={sectionWordCounts}
+            defaultSectionId={defaultSectionId}
+            onCreateSection={onCreateSection}
+            totalWordsCount={totalWords}
+          />
+        </Suspense>
+      )}
     </div>
   );
 };

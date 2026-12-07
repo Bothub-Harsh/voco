@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useRef } from 'react';
+import React, { Suspense, lazy, useState, useEffect, useRef } from 'react';
 import { Plus, Loader2, AlertCircle, RotateCcw, Sparkles, PenTool, Save, ListPlus } from 'lucide-react';
 import type { BackendStatus, WordSection } from '../types';
 import { ALL_WORDS_SECTION_ID } from '../db/indexedDb';
@@ -8,7 +8,8 @@ import {
   saveAddWordEntryMode,
 } from '../services/bulkAdd';
 import SectionPickerField from './SectionPickerField';
-import BulkAddPanel from './BulkAddPanel';
+
+const BulkAddPanel = lazy(() => import('./BulkAddPanel'));
 
 interface AddWordFormProps {
   onAddWord: (word: string, targetSectionIds?: string[] | string) => Promise<void>;
@@ -51,6 +52,7 @@ export const AddWordForm: React.FC<AddWordFormProps> = ({
   onBulkWordsCommitted,
 }) => {
   const [entryMode, setEntryMode] = useState<AddWordEntryMode>(() => getSavedAddWordEntryMode());
+  const [hasEnteredBulkMode, setHasEnteredBulkMode] = useState<boolean>(() => entryMode === 'bulk');
   const [inputWord, setInputWord] = useState('');
   const [manualMeaning, setManualMeaning] = useState('');
   const [manualExample, setManualExample] = useState('');
@@ -80,6 +82,9 @@ export const AddWordForm: React.FC<AddWordFormProps> = ({
 
   const handleSelectMode = (mode: AddWordEntryMode) => {
     setEntryMode(mode);
+    if (mode === 'bulk') {
+      setHasEnteredBulkMode(true);
+    }
     saveAddWordEntryMode(mode);
     setValidationError(null);
   };
@@ -172,7 +177,7 @@ export const AddWordForm: React.FC<AddWordFormProps> = ({
           onClick={() => handleSelectMode('ai')}
           disabled={isLoading}
           data-testid="entry-mode-ai"
-          className={`flex-1 min-w-[92px] min-h-[44px] px-3 py-2 rounded-control flex items-center justify-center gap-1.5 text-[13px] font-semibold whitespace-nowrap transition-all ${
+          className={`flex-1 min-w-[92px] min-h-[44px] px-3 py-2 rounded-control flex items-center justify-center gap-1.5 text-[13px] font-semibold whitespace-nowrap transition-colors ${
             entryMode === 'ai'
               ? 'bg-voco-card text-voco-accent shadow-card ring-1 ring-voco-border'
               : 'text-voco-secondary hover:text-voco-primary'
@@ -189,7 +194,7 @@ export const AddWordForm: React.FC<AddWordFormProps> = ({
           onClick={() => handleSelectMode('manual')}
           disabled={isLoading}
           data-testid="entry-mode-manual"
-          className={`flex-1 min-w-[96px] min-h-[44px] px-3 py-2 rounded-control flex items-center justify-center gap-1.5 text-[13px] font-semibold whitespace-nowrap transition-all ${
+          className={`flex-1 min-w-[96px] min-h-[44px] px-3 py-2 rounded-control flex items-center justify-center gap-1.5 text-[13px] font-semibold whitespace-nowrap transition-colors ${
             entryMode === 'manual'
               ? 'bg-voco-card text-voco-accent shadow-card ring-1 ring-voco-border'
               : 'text-voco-secondary hover:text-voco-primary'
@@ -206,7 +211,7 @@ export const AddWordForm: React.FC<AddWordFormProps> = ({
           onClick={() => handleSelectMode('bulk')}
           disabled={isLoading}
           data-testid="entry-mode-bulk"
-          className={`flex-1 min-w-[92px] min-h-[44px] px-3 py-2 rounded-control flex items-center justify-center gap-1.5 text-[13px] font-semibold whitespace-nowrap transition-all ${
+          className={`flex-1 min-w-[92px] min-h-[44px] px-3 py-2 rounded-control flex items-center justify-center gap-1.5 text-[13px] font-semibold whitespace-nowrap transition-colors ${
             entryMode === 'bulk'
               ? 'bg-voco-card text-voco-accent shadow-card ring-1 ring-voco-border'
               : 'text-voco-secondary hover:text-voco-primary'
@@ -250,7 +255,7 @@ export const AddWordForm: React.FC<AddWordFormProps> = ({
                 onChange={(e) => setInputWord(e.target.value)}
                 placeholder="e.g. Compassion, Serene..."
                 disabled={isLoading}
-                className="flex-1 min-h-[44px] px-3.5 py-2.5 text-sm rounded-control border border-voco-border bg-voco-surface focus:outline-none focus:ring-2 focus:ring-voco-accent-border focus:border-voco-accent transition-all text-voco-primary placeholder:text-voco-muted disabled:opacity-50"
+                className="flex-1 min-h-[44px] px-3.5 py-2.5 text-sm rounded-control border border-voco-border bg-voco-surface focus:outline-none focus:ring-2 focus:ring-voco-accent-border focus:border-voco-accent transition-colors text-voco-primary placeholder:text-voco-muted disabled:opacity-50"
                 autoComplete="off"
                 autoCapitalize="none"
                 spellCheck="false"
@@ -258,7 +263,7 @@ export const AddWordForm: React.FC<AddWordFormProps> = ({
               <button
                 type="submit"
                 disabled={isLoading || !inputWord.trim()}
-                className="inline-flex items-center justify-center min-h-[44px] px-5 py-2.5 rounded-control bg-voco-accent hover:bg-voco-accent-hover disabled:opacity-45 disabled:cursor-not-allowed text-voco-on-accent font-semibold text-sm transition-all shadow-card shrink-0 min-w-[120px]"
+                className="inline-flex items-center justify-center min-h-[44px] px-5 py-2.5 rounded-control bg-voco-accent hover:bg-voco-accent-hover disabled:opacity-45 disabled:cursor-not-allowed text-voco-on-accent font-semibold text-sm transition-colors shadow-card shrink-0 min-w-[120px]"
               >
                 {isLoading ? (
                   <>
@@ -427,20 +432,30 @@ export const AddWordForm: React.FC<AddWordFormProps> = ({
         </form>
       )}
 
-      {/* Bulk Mode Panel (stays mounted so in-flight batch runs keep progressing across mode/tab switches) */}
-      <div className={entryMode === 'bulk' ? 'block' : 'hidden'}>
-        <BulkAddPanel
-          sections={sections}
-          sectionWordCounts={sectionWordCounts}
-          selectedSectionIds={selectedSectionIds}
-          onChangeSectionIds={setSelectedSectionIds}
-          onCreateSection={safeCreateSection}
-          totalWordsCount={totalWordsCount}
-          onWordsCommitted={safeBulkCommitted}
-          onRunningChange={setIsBulkRunning}
-          variant="inline"
-        />
-      </div>
+      {/* Bulk Mode Panel (lazy-loaded on first visit, then stays mounted so in-flight batches survive mode/tab switches) */}
+      {hasEnteredBulkMode && (
+        <div className={entryMode === 'bulk' ? 'block' : 'hidden'}>
+          <Suspense
+            fallback={
+              <div className="py-6 flex items-center justify-center">
+                <div className="w-6 h-6 rounded-pill border-2 border-voco-accent border-t-transparent animate-spin" />
+              </div>
+            }
+          >
+            <BulkAddPanel
+              sections={sections}
+              sectionWordCounts={sectionWordCounts}
+              selectedSectionIds={selectedSectionIds}
+              onChangeSectionIds={setSelectedSectionIds}
+              onCreateSection={safeCreateSection}
+              totalWordsCount={totalWordsCount}
+              onWordsCommitted={safeBulkCommitted}
+              onRunningChange={setIsBulkRunning}
+              variant="inline"
+            />
+          </Suspense>
+        </div>
+      )}
 
       {/* Validation Error for AI & Manual modes */}
       {entryMode !== 'bulk' && validationError && (

@@ -2,13 +2,21 @@ import { describe, it, expect } from 'vitest';
 import React from 'react';
 import { FormattedMeaning } from '../src/components/FormattedMeaning';
 
+function callFormattedMeaning(props: React.ComponentProps<typeof FormattedMeaning>) {
+  const fn =
+    typeof FormattedMeaning === 'function'
+      ? FormattedMeaning
+      : (FormattedMeaning as unknown as { type: (p: React.ComponentProps<typeof FormattedMeaning>) => React.ReactNode }).type;
+  return fn(props);
+}
+
 describe('FormattedMeaning Component', () => {
   it('renders null when text is empty or non-string', () => {
-    expect(FormattedMeaning({ text: '' })).toBeNull();
+    expect(callFormattedMeaning({ text: '' })).toBeNull();
   });
 
   it('renders plain text when no bold markdown is present', () => {
-    const el = FormattedMeaning({ text: 'A simple definition without bold.' });
+    const el = callFormattedMeaning({ text: 'A simple definition without bold.' });
     expect(el).not.toBeNull();
     const children = (el as React.ReactElement).props.children;
     expect(children).toBe('A simple definition without bold.');
@@ -16,7 +24,7 @@ describe('FormattedMeaning Component', () => {
 
   it('correctly parses user case: **calms worries** and **gives confidence**', () => {
     const text = 'It **calms worries** and **gives confidence** during tough times.';
-    const el = FormattedMeaning({ text });
+    const el = callFormattedMeaning({ text });
     expect(el).not.toBeNull();
     const children = (el as React.ReactElement).props.children;
 
@@ -30,7 +38,7 @@ describe('FormattedMeaning Component', () => {
 
   it('handles escaped markdown syntax from AI (\\*\\*word\\*\\*)', () => {
     const text = 'She \\*\\*calms worries\\*\\* when speaking.';
-    const el = FormattedMeaning({ text });
+    const el = callFormattedMeaning({ text });
     expect(el).not.toBeNull();
     const children = (el as React.ReactElement).props.children;
 
@@ -43,7 +51,7 @@ describe('FormattedMeaning Component', () => {
 
   it('handles double underscores (__phrase__)', () => {
     const text = 'Always __stays strong__ in difficulties.';
-    const el = FormattedMeaning({ text });
+    const el = callFormattedMeaning({ text });
     expect(el).not.toBeNull();
     const children = (el as React.ReactElement).props.children;
 
@@ -56,7 +64,7 @@ describe('FormattedMeaning Component', () => {
 
   it('handles extra internal whitespace (** word **)', () => {
     const text = 'Being **  resilient  ** is key.';
-    const el = FormattedMeaning({ text });
+    const el = callFormattedMeaning({ text });
     expect(el).not.toBeNull();
     const children = (el as React.ReactElement).props.children;
 
@@ -69,7 +77,7 @@ describe('FormattedMeaning Component', () => {
 
   it('handles Hindi text with selective bolding', () => {
     const text = 'मुश्किलों के बाद भी **जल्दी संभलना**, **मजबूत बने रहना** और आगे बढ़ते रहना।';
-    const el = FormattedMeaning({ text });
+    const el = callFormattedMeaning({ text });
     expect(el).not.toBeNull();
     const children = (el as React.ReactElement).props.children;
     const strongNodes = children.filter(
@@ -82,7 +90,7 @@ describe('FormattedMeaning Component', () => {
 
   it('never displays raw ** or __ to users even if unclosed', () => {
     const text = 'Here is **an unclosed bold phrase';
-    const el = FormattedMeaning({ text });
+    const el = callFormattedMeaning({ text });
     expect(el).not.toBeNull();
     const rendered = (el as React.ReactElement).props.children;
     expect(rendered).not.toContain('**');

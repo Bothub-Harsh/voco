@@ -1,7 +1,12 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { Bell, BellOff, Send, Clock, Tag } from 'lucide-react';
 import type { VocabularyWord } from '../types';
-import { formatCountdownSeconds } from '../services/notifications';
+import {
+  formatCountdownSeconds,
+  getNextReminderTimestamp,
+  setNextReminderTimestamp,
+  subscribeNextReminderTimestamp,
+} from '../services/notifications';
 
 interface ReminderControlsProps {
   remindersActive: boolean;
@@ -14,8 +19,73 @@ interface ReminderControlsProps {
   selectedSectionsSummary: string;
   intervalMinutes: number;
   onChangeInterval: (minutes: number) => void;
-  secondsRemaining: number | null;
+  secondsRemaining?: number | null;
 }
+
+function computeRemainingSeconds(intervalMinutes: number, advanceIfExpired = false): number {
+  const intervalMs = Math.max(1, intervalMinutes) * 60 * 1000;
+  const target = getNextReminderTimestamp();
+  const now = Date.now();
+  if (!target || target <= now) {
+    if (advanceIfExpired) {
+      setNextReminderTimestamp(now + intervalMs);
+    }
+    return Math.max(0, Math.ceil(intervalMs / 1000));
+  }
+  return Math.max(0, Math.ceil((target - now) / 1000));
+}
+
+/**
+ * Isolated leaf countdown so 1 Hz ticks never re-render App, WordList, or sibling ReminderControls chrome.
+ */
+const ReminderCountdownBanner: React.FC<{
+  remindersActive: boolean;
+  intervalMinutes: number;
+  reminderPoolCount: number;
+  externalSeconds?: number | null;
+}> = ({ remindersActive, intervalMinutes, reminderPoolCount, externalSeconds }) => {
+  const [internalSeconds, setInternalSeconds] = useState<number>(() =>
+    computeRemainingSeconds(intervalMinutes, false)
+  );
+
+  useEffect(() => {
+    if (!remindersActive || (externalSeconds !== undefined && externalSeconds !== null)) {
+      return;
+    }
+
+    const update = () => {
+      const next = computeRemainingSeconds(intervalMinutes, true);
+      setInternalSeconds((prev) => (prev === next ? prev : next));
+    };
+
+    update();
+    const unsub = subscribeNextReminderTimestamp(update);
+    const ticker = setInterval(update, 1000);
+    return () => {
+      unsub();
+      clearInterval(ticker);
+    };
+  }, [remindersActive, intervalMinutes, externalSeconds]);
+
+  if (!remindersActive) return null;
+  const displaySeconds =
+    externalSeconds !== undefined && externalSeconds !== null ? externalSeconds : internalSeconds;
+
+  return (
+    <div className="mt-3 px-3 py-2 bg-voco-success-soft border border-voco-success/30 rounded-control flex items-center justify-between text-xs text-voco-success transition-colors">
+      <div className="flex items-center space-x-2">
+        <Clock className="w-3.5 h-3.5 animate-pulse shrink-0" />
+        <span>Next reminder in</span>
+        <strong className="font-mono font-bold text-voco-primary">
+          {formatCountdownSeconds(displaySeconds)}
+        </strong>
+      </div>
+      <span className="text-[11px] font-medium hidden xs:inline text-voco-success">
+        {reminderPoolCount} {reminderPoolCount === 1 ? 'word' : 'words'} active
+      </span>
+    </div>
+  );
+};
 
 const PRESET_INTERVALS = [1, 2, 3, 5, 10, 15, 30];
 
@@ -86,7 +156,7 @@ export const ReminderControls: React.FC<ReminderControlsProps> = ({
               type="button"
               onClick={onStopReminders}
               data-testid="reminders-stop-button"
-              className="inline-flex items-center justify-center min-h-[44px] px-4 py-2 border border-voco-border bg-voco-surface hover:bg-voco-hover text-voco-primary text-xs font-semibold rounded-control transition-all shadow-card"
+              className="inline-flex items-center justify-center min-h-[44px] px-4 py-2 border border-voco-border bg-voco-surface hover:bg-voco-hover text-voco-primary text-xs font-semibold rounded-control transition-colors shadow-card"
             >
               <BellOff className="w-3.5 h-3.5 mr-1.5 text-voco-muted" />
               <span>Stop</span>
@@ -97,7 +167,7 @@ export const ReminderControls: React.FC<ReminderControlsProps> = ({
               onClick={onStartReminders}
               disabled={!hasAnySavedWords}
               data-testid="reminders-start-button"
-              className="inline-flex items-center justify-center min-h-[44px] px-4 py-2 bg-voco-accent hover:bg-voco-accent-hover disabled:opacity-45 disabled:cursor-not-allowed text-voco-on-accent text-xs font-semibold rounded-control transition-all shadow-card"
+              className="inline-flex items-center justify-center min-h-[44px] px-4 py-2 bg-voco-accent hover:bg-voco-accent-hover disabled:opacity-45 disabled:cursor-not-allowed text-voco-on-accent text-xs font-semibold rounded-control transition-colors shadow-card"
               title={!hasAnySavedWords ? 'Save at least one word first' : 'Choose sections and start reminders'}
             >
               <Bell className="w-3.5 h-3.5 mr-1.5" />
@@ -110,7 +180,7 @@ export const ReminderControls: React.FC<ReminderControlsProps> = ({
             onClick={onTestNotification}
             disabled={!hasTestWords}
             data-testid="reminders-test-button"
-            className="inline-flex items-center justify-center min-h-[44px] px-4 py-2 border border-voco-border bg-voco-surface hover:bg-voco-hover disabled:opacity-40 disabled:cursor-not-allowed text-voco-primary text-xs font-semibold rounded-control transition-all shadow-card"
+            className="inline-flex items-center justify-center min-h-[44px] px-4 py-2 border border-voco-border bg-voco-surface hover:bg-voco-hover disabled:opacity-40 disabled:cursor-not-allowed text-voco-primary text-xs font-semibold rounded-control transition-colors shadow-card"
             title={
               hasTestWords
                 ? 'Test practice notification'
@@ -123,21 +193,13 @@ export const ReminderControls: React.FC<ReminderControlsProps> = ({
         </div>
       </div>
 
-      {/* ─── Next Reminder Live Countdown Banner (When Active) ─── */}
-      {remindersActive && secondsRemaining !== null && (
-        <div className="mt-3 px-3 py-2 bg-voco-success-soft border border-voco-success/30 rounded-control flex items-center justify-between text-xs text-voco-success transition-colors">
-          <div className="flex items-center space-x-2">
-            <Clock className="w-3.5 h-3.5 animate-pulse shrink-0" />
-            <span>Next reminder in</span>
-            <strong className="font-mono font-bold text-voco-primary">
-              {formatCountdownSeconds(secondsRemaining)}
-            </strong>
-          </div>
-          <span className="text-[11px] font-medium hidden xs:inline text-voco-success">
-            {reminderPoolCount} {reminderPoolCount === 1 ? 'word' : 'words'} active
-          </span>
-        </div>
-      )}
+      {/* ─── Next Reminder Live Countdown Banner (Isolated Leaf State) ─── */}
+      <ReminderCountdownBanner
+        remindersActive={remindersActive}
+        intervalMinutes={intervalMinutes}
+        reminderPoolCount={reminderPoolCount}
+        externalSeconds={secondsRemaining}
+      />
 
       {/* ─── Active/Saved Words Source Strip + Change Words Action ─── */}
       {hasAnySavedWords && (
@@ -186,7 +248,7 @@ export const ReminderControls: React.FC<ReminderControlsProps> = ({
                 key={preset}
                 type="button"
                 onClick={() => handlePresetSelect(preset)}
-                className={`min-h-[44px] min-w-[44px] py-2 px-3 rounded-control text-xs font-semibold transition-all duration-150 ${
+                className={`min-h-[44px] min-w-[44px] py-2 px-3 rounded-control text-xs font-semibold transition-colors duration-150 ${
                   isSelected
                     ? 'bg-voco-accent text-voco-on-accent shadow-card border border-voco-accent'
                     : 'bg-voco-surface hover:bg-voco-hover text-voco-secondary border border-voco-border'

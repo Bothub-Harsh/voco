@@ -38,6 +38,59 @@ import { FormattedMeaning } from './FormattedMeaning';
 import { BottomSheet } from './BottomSheet';
 import { speak, stopSpeech, isTtsAvailable } from '../services/tts';
 import { useStyle } from '../services/style';
+import { useStoryCooldownSeconds } from '../services/storyCooldown';
+
+const CARD_DATE_FORMATTER = new Intl.DateTimeFormat(undefined, {
+  month: 'short',
+  day: 'numeric',
+});
+const formattedDateCache = new Map<number, string>();
+
+function formatCardDate(timestamp: number): string {
+  const cached = formattedDateCache.get(timestamp);
+  if (cached !== undefined) return cached;
+  const formatted = CARD_DATE_FORMATTER.format(timestamp);
+  if (formattedDateCache.size >= 2000) {
+    const oldest = formattedDateCache.keys().next().value;
+    if (oldest !== undefined) formattedDateCache.delete(oldest);
+  }
+  formattedDateCache.set(timestamp, formatted);
+  return formatted;
+}
+
+const CreateStoryButton: React.FC<{
+  onCreateStory: () => void;
+  externalCooldownSeconds?: number;
+}> = ({ onCreateStory, externalCooldownSeconds }) => {
+  const cooldownSeconds = useStoryCooldownSeconds(externalCooldownSeconds);
+  if (cooldownSeconds > 0) {
+    return (
+      <button
+        type="button"
+        disabled={true}
+        className="w-full min-h-[44px] py-2.5 px-4 bg-voco-surface border border-voco-border text-voco-secondary rounded-card font-bold text-xs sm:text-sm cursor-not-allowed opacity-80 flex items-center justify-center space-x-2"
+      >
+        <Clock className="w-3.5 h-3.5" />
+        <span>
+          Create another story in{' '}
+          {`${Math.floor(cooldownSeconds / 60)
+            .toString()
+            .padStart(2, '0')}:${(cooldownSeconds % 60).toString().padStart(2, '0')}`}
+        </span>
+      </button>
+    );
+  }
+  return (
+    <button
+      type="button"
+      onClick={onCreateStory}
+      className="w-full min-h-[44px] py-2.5 px-4 bg-voco-card border-2 border-voco-accent-border hover:border-voco-accent hover:bg-voco-hover text-voco-accent rounded-card font-bold text-xs sm:text-sm transition-colors flex items-center justify-center space-x-2 cursor-pointer"
+    >
+      <span>📖</span>
+      <span>Create Story</span>
+    </button>
+  );
+};
 
 interface WordListProps {
   words: VocabularyWord[];
@@ -75,7 +128,7 @@ export const WordList: React.FC<WordListProps> = ({
   onOpenQuiz,
   onPracticeAll,
   onCreateStory,
-  storyCooldownSeconds = 0,
+  storyCooldownSeconds,
   onDeleteWord,
   onDeleteBatch,
   onUpdateWord,
@@ -531,10 +584,10 @@ export const WordList: React.FC<WordListProps> = ({
   const isSelectionActive = isSelectionMode || selectedIds.size > 0;
 
   return (
-    <div className="space-y-3 animate-fade-in-up relative">
+    <div className="space-y-3 relative">
       {/* ━━ Sticky Top Selection Toolbar (pinned at TOP while scrolling) ━━ */}
       {isSelectionActive && (
-        <div className="sticky top-0 z-30 bg-voco-page/95 backdrop-blur-md py-2 px-3 rounded-card border border-voco-accent-border shadow-elevated flex items-center justify-between gap-1.5 animate-fade-in-up flex-wrap">
+        <div className="sticky top-0 z-30 bg-voco-page/95 py-2 px-3 rounded-card border border-voco-accent-border shadow-elevated flex items-center justify-between gap-1.5 flex-wrap">
           <div className="flex items-center space-x-1 min-w-0">
             <button
               type="button"
@@ -568,7 +621,7 @@ export const WordList: React.FC<WordListProps> = ({
                 setShowBatchAddModal(true);
               }}
               disabled={selectedIds.size === 0 || userSections.length === 0}
-              className="min-h-[44px] inline-flex items-center space-x-1 px-2.5 py-1.5 bg-voco-accent-soft hover:bg-voco-hover text-voco-accent disabled:opacity-40 rounded-control text-xs font-semibold border border-voco-accent-border transition-all cursor-pointer"
+              className="min-h-[44px] inline-flex items-center space-x-1 px-2.5 py-1.5 bg-voco-accent-soft hover:bg-voco-hover text-voco-accent disabled:opacity-40 rounded-control text-xs font-semibold border border-voco-accent-border transition-colors cursor-pointer"
               title={userSections.length === 0 ? 'Create a section first' : 'Add selected words to a section'}
             >
               <FolderPlus className="w-3.5 h-3.5" />
@@ -581,7 +634,7 @@ export const WordList: React.FC<WordListProps> = ({
                 type="button"
                 onClick={handleBatchRemoveFromCurrentSection}
                 disabled={selectedIds.size === 0}
-                className="min-h-[44px] inline-flex items-center space-x-1 px-2.5 py-1.5 bg-voco-warning-soft hover:opacity-90 text-voco-warning disabled:opacity-40 rounded-control text-xs font-semibold border border-voco-warning/30 transition-all cursor-pointer"
+                className="min-h-[44px] inline-flex items-center space-x-1 px-2.5 py-1.5 bg-voco-warning-soft hover:opacity-90 text-voco-warning disabled:opacity-40 rounded-control text-xs font-semibold border border-voco-warning/30 transition-colors cursor-pointer"
                 title="Remove selected words from this section"
               >
                 <FolderMinus className="w-3.5 h-3.5" />
@@ -593,7 +646,7 @@ export const WordList: React.FC<WordListProps> = ({
               type="button"
               onClick={handleDeleteSelectedClick}
               disabled={selectedIds.size === 0}
-              className="min-h-[44px] inline-flex items-center space-x-1 px-3 py-1.5 bg-voco-danger hover:opacity-90 disabled:opacity-40 text-voco-on-accent rounded-control text-xs font-semibold shadow-xs transition-all cursor-pointer"
+              className="min-h-[44px] inline-flex items-center space-x-1 px-3 py-1.5 bg-voco-danger hover:opacity-90 disabled:opacity-40 text-voco-on-accent rounded-control text-xs font-semibold shadow-xs transition-colors cursor-pointer"
             >
               <Trash2 className="w-3.5 h-3.5" />
               <span>Delete</span>
@@ -608,7 +661,7 @@ export const WordList: React.FC<WordListProps> = ({
         <button
           type="button"
           onClick={() => onSelectSection && onSelectSection(ALL_WORDS_SECTION_ID)}
-          className={`shrink-0 min-h-[44px] inline-flex items-center space-x-1.5 px-3.5 py-2 rounded-pill text-xs font-bold transition-all border cursor-pointer ${
+          className={`shrink-0 min-h-[44px] inline-flex items-center space-x-1.5 px-3.5 py-2 rounded-pill text-xs font-bold transition-colors border cursor-pointer ${
             activeSectionId === ALL_WORDS_SECTION_ID
               ? 'bg-voco-accent text-voco-on-accent border-voco-accent shadow-xs'
               : 'bg-voco-card text-voco-secondary border-voco-border hover:border-voco-border-strong'
@@ -633,7 +686,7 @@ export const WordList: React.FC<WordListProps> = ({
           return (
             <div
               key={sec.id}
-              className={`shrink-0 min-h-[44px] inline-flex items-center rounded-pill text-xs font-bold transition-all border pl-3 pr-1 ${
+              className={`shrink-0 min-h-[44px] inline-flex items-center rounded-pill text-xs font-bold transition-colors border pl-3 pr-1 ${
                 isActive
                   ? 'bg-voco-accent text-voco-on-accent border-voco-accent shadow-xs'
                   : 'bg-voco-card text-voco-secondary border-voco-border hover:border-voco-border-strong'
@@ -732,7 +785,7 @@ export const WordList: React.FC<WordListProps> = ({
           value={searchQuery}
           onChange={(e) => setSearchQuery(e.target.value)}
           placeholder={`Search ${activeSection.name}...`}
-          className="w-full min-h-[44px] pl-10 pr-11 py-2.5 text-sm rounded-control border border-voco-border bg-voco-card hover:border-voco-border-strong focus:outline-none focus:ring-2 focus:ring-voco-accent-ring focus:border-voco-accent transition-all text-voco-primary placeholder:text-voco-muted shadow-xs"
+          className="w-full min-h-[44px] pl-10 pr-11 py-2.5 text-sm rounded-control border border-voco-border bg-voco-card hover:border-voco-border-strong focus:outline-none focus:ring-2 focus:ring-voco-accent-ring focus:border-voco-accent transition-colors text-voco-primary placeholder:text-voco-muted shadow-xs"
           autoComplete="off"
           spellCheck="false"
         />
@@ -785,7 +838,7 @@ export const WordList: React.FC<WordListProps> = ({
             type="button"
             onClick={onPracticeAll}
             data-testid="practice-section-btn"
-            className="w-full min-h-[44px] py-2.5 px-4 bg-voco-accent hover:bg-voco-accent-hover text-voco-on-accent rounded-card font-bold text-xs sm:text-sm shadow-elevated transition-all flex items-center justify-center space-x-2 border border-voco-accent-border cursor-pointer"
+            className="w-full min-h-[44px] py-2.5 px-4 bg-voco-accent hover:bg-voco-accent-hover text-voco-on-accent rounded-card font-bold text-xs sm:text-sm shadow-elevated transition-colors flex items-center justify-center space-x-2 border border-voco-accent-border cursor-pointer"
             style={{
               backgroundImage:
                 'linear-gradient(to right, var(--voco-accent), var(--voco-accent-hover))',
@@ -797,32 +850,10 @@ export const WordList: React.FC<WordListProps> = ({
             </span>
           </button>
           {onCreateStory && words.length >= 2 && (
-            storyCooldownSeconds > 0 ? (
-              <button
-                type="button"
-                disabled={true}
-                className="w-full min-h-[44px] py-2.5 px-4 bg-voco-surface border border-voco-border text-voco-secondary rounded-card font-bold text-xs sm:text-sm cursor-not-allowed opacity-80 flex items-center justify-center space-x-2"
-              >
-                <Clock className="w-3.5 h-3.5" />
-                <span>
-                  Create another story in{' '}
-                  {`${Math.floor(storyCooldownSeconds / 60)
-                    .toString()
-                    .padStart(2, '0')}:${(storyCooldownSeconds % 60)
-                    .toString()
-                    .padStart(2, '0')}`}
-                </span>
-              </button>
-            ) : (
-              <button
-                type="button"
-                onClick={onCreateStory}
-                className="w-full min-h-[44px] py-2.5 px-4 bg-voco-card border-2 border-voco-accent-border hover:border-voco-accent hover:bg-voco-hover text-voco-accent rounded-card font-bold text-xs sm:text-sm transition-all flex items-center justify-center space-x-2 cursor-pointer"
-              >
-                <span>📖</span>
-                <span>Create Story</span>
-              </button>
-            )
+            <CreateStoryButton
+              onCreateStory={onCreateStory}
+              externalCooldownSeconds={storyCooldownSeconds}
+            />
           )}
         </div>
       )}
@@ -835,11 +866,8 @@ export const WordList: React.FC<WordListProps> = ({
             : 'grid gap-3'
         }
       >
-        {filteredWords.map((item, index) => {
-          const dateStr = new Date(item.dateAdded).toLocaleDateString(undefined, {
-            month: 'short',
-            day: 'numeric',
-          });
+        {filteredWords.map((item) => {
+          const dateStr = formatCardDate(item.dateAdded);
           const isRefreshing = refreshingWordId === item.id;
           const isHighlighted = highlightedWordId === item.id;
           const hasError = refreshError && refreshError.wordId === item.id;
@@ -857,14 +885,14 @@ export const WordList: React.FC<WordListProps> = ({
               }}
               className={
                 isEditorial
-                  ? `py-4 px-3 sm:px-4 transition-colors animate-fade-in-up relative ${
+                  ? `voco-word-card py-4 px-3 sm:px-4 transition-colors relative ${
                       isSelectionActive ? 'cursor-pointer' : ''
                     } ${
                       isSelected || isHighlighted
                         ? 'bg-voco-accent-soft border-l-4 border-l-voco-accent'
                         : ''
                     }`
-                  : `bg-voco-card border rounded-card p-voco-card transition-all shadow-card animate-fade-in-up relative ${
+                  : `voco-word-card bg-voco-card border rounded-card p-voco-card transition-colors shadow-card relative ${
                       isSelectionActive ? 'cursor-pointer' : ''
                     } ${
                       isSelected
@@ -874,7 +902,6 @@ export const WordList: React.FC<WordListProps> = ({
                           : 'border-voco-border hover:border-voco-border-strong'
                     }`
               }
-              style={{ animationDelay: `${Math.min(index * 30, 300)}ms` }}
             >
               {/* Top row: Checkbox + Word + Single Speaker + Badges + Actions */}
               <div className="flex items-start justify-between gap-2">
@@ -915,7 +942,7 @@ export const WordList: React.FC<WordListProps> = ({
                         e.stopPropagation();
                         handleSpeak(item);
                       }}
-                      className={`min-w-[44px] min-h-[44px] -my-2 -mx-1 flex items-center justify-center rounded-pill transition-all cursor-pointer ${
+                      className={`min-w-[44px] min-h-[44px] -my-2 -mx-1 flex items-center justify-center rounded-pill transition-colors cursor-pointer ${
                         speakingId === item.id
                           ? 'text-voco-accent bg-voco-accent-soft animate-pulse'
                           : 'text-voco-muted hover:text-voco-accent hover:bg-voco-accent-soft'
@@ -971,7 +998,7 @@ export const WordList: React.FC<WordListProps> = ({
                   <button
                     type="button"
                     onClick={() => onOpenQuiz(item)}
-                    className="min-h-[44px] -my-2 mr-0.5 inline-flex items-center px-2.5 py-1.5 bg-voco-accent-soft hover:bg-voco-accent text-voco-accent hover:text-voco-on-accent border border-voco-accent-border rounded-control text-[11px] font-semibold transition-all cursor-pointer"
+                    className="min-h-[44px] -my-2 mr-0.5 inline-flex items-center px-2.5 py-1.5 bg-voco-accent-soft hover:bg-voco-accent text-voco-accent hover:text-voco-on-accent border border-voco-accent-border rounded-control text-[11px] font-semibold transition-colors cursor-pointer"
                     title={`Practice quiz for ${item.word}`}
                   >
                     <HelpCircle className={`${isPlayful ? 'w-4 h-4' : 'w-3.5 h-3.5'} mr-1`} />
@@ -1032,7 +1059,7 @@ export const WordList: React.FC<WordListProps> = ({
                       type="button"
                       onClick={() => onRefreshWord(item)}
                       disabled={isRefreshing || refreshingWordId !== null}
-                      className="min-h-[44px] -my-2 -mr-1 inline-flex items-center space-x-1 text-[10px] font-semibold text-voco-accent hover:text-voco-primary bg-voco-card hover:bg-voco-hover border border-voco-border px-2.5 py-1 rounded-control transition-all disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer"
+                      className="min-h-[44px] -my-2 -mr-1 inline-flex items-center space-x-1 text-[10px] font-semibold text-voco-accent hover:text-voco-primary bg-voco-card hover:bg-voco-hover border border-voco-border px-2.5 py-1 rounded-control transition-colors disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer"
                       title="Generate fresh English & Hindi definitions"
                     >
                       <RotateCw
@@ -1620,7 +1647,7 @@ export const WordList: React.FC<WordListProps> = ({
             aria-live="polite"
             className="fixed bottom-20 left-4 right-4 max-w-md mx-auto z-50 animate-fade-in-up"
           >
-            <div className="p-3.5 rounded-card shadow-elevated border border-voco-border bg-voco-card text-voco-primary flex items-center justify-between gap-3 backdrop-blur-md transition-all">
+            <div className="p-3.5 rounded-card shadow-elevated border border-voco-border bg-voco-card text-voco-primary flex items-center justify-between gap-3 transition-colors">
               <div className="flex items-center space-x-2.5 min-w-0">
                 <CheckCircle2 className="w-4 h-4 text-voco-success shrink-0" />
                 <p className="text-xs font-semibold truncate">

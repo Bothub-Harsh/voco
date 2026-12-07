@@ -215,17 +215,21 @@ button,
     radial-gradient(circle at 88% 88%, var(--voco-accent-soft), transparent 48%);
 }
 
+/* Scrolling cards & 3D flashcard faces use solid-translucent Glass surfaces (zero expensive blur during scroll/3D flip);
+   small static floating chrome (BottomNav) retains subtle backdrop-blur unless Reduce Effects is enabled. */
 [data-style="glass"] .bg-voco-card,
 [data-style="glass"] .voco-flashcard-face,
-[data-style="glass"] .voco-flashcard-back {
+[data-style="glass"] .voco-flashcard-back,
+[data-style="glass"] [role="dialog"] .bg-voco-card {
+  background-color: var(--voco-glass-card-solid) !important;
+  border-color: var(--voco-glass-border) !important;
+}
+
+[data-style="glass"] .voco-glass-nav {
   background-color: var(--voco-glass-card) !important;
   border-color: var(--voco-glass-border) !important;
   -webkit-backdrop-filter: blur(18px) saturate(135%);
   backdrop-filter: blur(18px) saturate(135%);
-}
-
-[data-style="glass"] [role="dialog"] .bg-voco-card {
-  background-color: var(--voco-glass-card-solid) !important;
 }
 
 [data-style="glass"] .bg-voco-surface {
@@ -245,9 +249,11 @@ button,
 [data-style="glass"][data-glass-fallback="true"] .bg-voco-card,
 [data-style="glass"][data-glass-fallback="true"] .voco-flashcard-face,
 [data-style="glass"][data-glass-fallback="true"] .voco-flashcard-back,
+[data-style="glass"][data-glass-fallback="true"] .voco-glass-nav,
 [data-style="glass"][data-reduce-effects="true"] .bg-voco-card,
 [data-style="glass"][data-reduce-effects="true"] .voco-flashcard-face,
-[data-style="glass"][data-reduce-effects="true"] .voco-flashcard-back {
+[data-style="glass"][data-reduce-effects="true"] .voco-flashcard-back,
+[data-style="glass"][data-reduce-effects="true"] .voco-glass-nav {
   -webkit-backdrop-filter: none !important;
   backdrop-filter: none !important;
   background-color: var(--voco-glass-card-solid) !important;
@@ -263,7 +269,8 @@ button,
 @supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
   [data-style="glass"] .bg-voco-card,
   [data-style="glass"] .voco-flashcard-face,
-  [data-style="glass"] .voco-flashcard-back {
+  [data-style="glass"] .voco-flashcard-back,
+  [data-style="glass"] .voco-glass-nav {
     -webkit-backdrop-filter: none !important;
     backdrop-filter: none !important;
     background-color: var(--voco-glass-card-solid) !important;
@@ -330,6 +337,8 @@ html[data-style="playful"] {
 .animate-tab-enter {
   animation: fadeIn 0.15s ease-out both;
 }
+
+/* Note: content-visibility: auto was tested on .voco-word-card and reverted because mixed card heights triggered mid-scroll layout passes, dropping fling FPS. */
 
 /* Subtle entrance animation for cards */
 @keyframes fadeInUp {

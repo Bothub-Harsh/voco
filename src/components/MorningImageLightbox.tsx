@@ -318,3 +318,5 @@ export const MorningImageLightbox: React.FC<MorningImageLightboxProps> = ({
     document.body
   );
 };
+
+export default MorningImageLightbox;

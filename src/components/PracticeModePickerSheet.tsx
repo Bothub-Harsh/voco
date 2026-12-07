@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { Check, Layers, ListChecks, Shuffle } from 'lucide-react';
 import { BottomSheet } from './BottomSheet';
 import {
@@ -36,9 +36,12 @@ export const PracticeModePickerSheet: React.FC<PracticeModePickerSheetProps> = (
   const quizDisabled = wordCount < MIN_MCQ_WORDS;
   const canStart = wordCount > 0 && (selectedMode === 'flashcards' || !quizDisabled);
 
-  // Sync saved preferences every time the sheet opens
+  // Sync saved preferences only when transitioning closed -> open (avoids extra commit on initial open)
+  const prevOpenRef = useRef<boolean>(isOpen);
   useEffect(() => {
-    if (!isOpen) return;
+    const wasOpen = prevOpenRef.current;
+    prevOpenRef.current = isOpen;
+    if (!isOpen || wasOpen) return;
     setSelectedMode(resolveInitialPickerMode(wordCount, getSavedPracticeMode()));
     setShuffleWords(getSavedPracticeShuffle());
   }, [isOpen, wordCount]);

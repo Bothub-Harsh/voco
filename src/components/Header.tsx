@@ -36,11 +36,11 @@ export const Header: React.FC<HeaderProps> = ({
         : 'w-9 h-9 sm:w-10 sm:h-10 rounded-control flex items-center justify-center bg-voco-accent text-voco-on-accent shadow-card shrink-0 transition-colors';
 
   const themeBtnClass = isBold
-    ? 'w-11 h-11 min-w-[44px] min-h-[44px] rounded-control text-voco-primary bg-voco-surface hover:bg-voco-hover border-[2.5px] border-voco-border-strong shadow-[2px_2px_0_0_var(--voco-border-strong)] transition-all focus:outline-none focus:ring-2 focus:ring-voco-accent-border flex items-center justify-center group cursor-pointer'
-    : 'w-11 h-11 min-w-[44px] min-h-[44px] rounded-control text-voco-secondary hover:text-voco-primary bg-voco-surface hover:bg-voco-hover border border-voco-border transition-all focus:outline-none focus:ring-2 focus:ring-voco-accent-border shadow-card flex items-center justify-center group cursor-pointer';
+    ? 'w-11 h-11 min-w-[44px] min-h-[44px] rounded-control text-voco-primary bg-voco-surface hover:bg-voco-hover border-[2.5px] border-voco-border-strong shadow-[2px_2px_0_0_var(--voco-border-strong)] transition-colors focus:outline-none focus:ring-2 focus:ring-voco-accent-border flex items-center justify-center group cursor-pointer'
+    : 'w-11 h-11 min-w-[44px] min-h-[44px] rounded-control text-voco-secondary hover:text-voco-primary bg-voco-surface hover:bg-voco-hover border border-voco-border transition-colors focus:outline-none focus:ring-2 focus:ring-voco-accent-border shadow-card flex items-center justify-center group cursor-pointer';
 
   return (
-    <header className="sticky top-0 z-40 w-full shrink-0 bg-voco-card border-b border-voco-border shadow-card safe-top transition-colors backdrop-blur-md">
+    <header className="sticky top-0 z-40 w-full shrink-0 bg-voco-card border-b border-voco-border shadow-card safe-top transition-colors">
       <div className="max-w-2xl w-full mx-auto px-4 sm:px-6 h-14 sm:h-16 flex items-center justify-between">
         {/* Left: Logo + Title */}
         <div className="flex items-center space-x-2.5 sm:space-x-3 min-w-0">

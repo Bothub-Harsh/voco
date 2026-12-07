@@ -43,8 +43,8 @@ export const BottomNav: React.FC<BottomNavProps> = ({
         }}
       >
         <div
-          className={`pointer-events-auto max-w-md mx-auto bg-voco-card shadow-elevated px-2 py-1.5 flex items-stretch gap-1 transition-all ${
-            isGlass ? 'rounded-[24px] border border-voco-border' : 'rounded-pill'
+          className={`pointer-events-auto max-w-md mx-auto bg-voco-card shadow-elevated px-2 py-1.5 flex items-stretch gap-1 transition-colors ${
+            isGlass ? 'voco-glass-nav rounded-[24px] border border-voco-border' : 'rounded-pill'
           }`}
         >
           {tabs.map(({ id, label, icon: Icon }) => {
@@ -54,7 +54,7 @@ export const BottomNav: React.FC<BottomNavProps> = ({
                 key={id}
                 type="button"
                 onClick={() => onTabChange(id)}
-                className={`flex-1 min-h-[48px] flex flex-col items-center justify-center py-1 px-2 gap-0.5 rounded-pill transition-all active:scale-95 cursor-pointer ${
+                className={`flex-1 min-h-[48px] flex flex-col items-center justify-center py-1 px-2 gap-0.5 rounded-pill transition-[color,background-color,transform] active:scale-95 cursor-pointer ${
                   isActive
                     ? 'bg-voco-accent-soft text-voco-accent'
                     : 'text-voco-muted hover:text-voco-secondary'
@@ -162,7 +162,7 @@ export const BottomNav: React.FC<BottomNavProps> = ({
                 key={id}
                 type="button"
                 onClick={() => onTabChange(id)}
-                className={`min-h-[48px] px-1.5 py-1.5 rounded-control border-[2.5px] border-voco-border-strong flex flex-col items-center justify-center gap-0.5 transition-all cursor-pointer ${
+                className={`min-h-[48px] px-1.5 py-1.5 rounded-control border-[2.5px] border-voco-border-strong flex flex-col items-center justify-center gap-0.5 transition-[color,background-color,box-shadow,transform] cursor-pointer ${
                   isActive
                     ? 'bg-voco-accent text-voco-on-accent shadow-[2px_2px_0_0_var(--voco-border-strong)]'
                     : 'bg-voco-card text-voco-primary shadow-[3px_3px_0_0_var(--voco-border-strong)] hover:bg-voco-surface'
@@ -211,7 +211,7 @@ export const BottomNav: React.FC<BottomNavProps> = ({
                 type="button"
                 onClick={() => onTabChange(id)}
                 style={{ transitionTimingFunction: 'var(--voco-anim-ease)' }}
-                className={`min-h-[46px] flex items-center justify-center gap-2 rounded-pill border transition-all duration-200 cursor-pointer ${
+                className={`min-h-[46px] flex items-center justify-center gap-2 rounded-pill border transition-[color,background-color,border-color,flex-grow] duration-200 cursor-pointer ${
                   isActive
                     ? 'flex-[1.75] px-3.5 py-2 bg-voco-accent-soft border-voco-accent-border text-voco-accent shadow-xs'
                     : 'flex-1 px-2 py-2 bg-voco-surface border-transparent text-voco-muted hover:text-voco-secondary'
@@ -262,14 +262,14 @@ export const BottomNav: React.FC<BottomNavProps> = ({
               key={id}
               type="button"
               onClick={() => onTabChange(id)}
-              className={`flex-1 flex flex-col items-center justify-center py-1.5 pt-2 gap-0.5 transition-all active:scale-95 cursor-pointer ${
+              className={`flex-1 flex flex-col items-center justify-center py-1.5 pt-2 gap-0.5 transition-[color,transform] active:scale-95 cursor-pointer ${
                 isActive ? 'text-voco-accent' : 'text-voco-muted hover:text-voco-secondary'
               }`}
               aria-label={label}
               aria-current={isActive ? 'page' : undefined}
             >
               <div
-                className={`relative px-4 py-1 rounded-card transition-all duration-200 ${
+                className={`relative px-4 py-1 rounded-card transition-colors duration-200 ${
                   isActive ? 'bg-voco-accent-soft border border-voco-accent-border' : ''
                 }`}
               >

@@ -310,6 +310,15 @@ export function setSavedReminderInterval(mins: number): number {
   return clamped;
 }
 
+const nextTriggerListeners = new Set<() => void>();
+
+export function subscribeNextReminderTimestamp(listener: () => void): () => void {
+  nextTriggerListeners.add(listener);
+  return () => {
+    nextTriggerListeners.delete(listener);
+  };
+}
+
 export function getNextReminderTimestamp(): number | null {
   const saved = getStorageItem(NEXT_TRIGGER_KEY);
   if (!saved) return null;
@@ -323,6 +332,11 @@ export function setNextReminderTimestamp(timestamp: number | null): void {
   } else {
     setStorageItem(NEXT_TRIGGER_KEY, String(timestamp));
   }
+  nextTriggerListeners.forEach((fn) => {
+    try {
+      fn();
+    } catch {}
+  });
 }
 
 export function formatCountdownSeconds(totalSeconds: number): string {
@@ -497,10 +511,14 @@ export async function checkNotificationPermission(): Promise<'granted' | 'denied
  * Persists chosen theme ID to native Android storage so VocoQuizDialogActivity
  * opens in the exact same theme even when app is killed or swiped away.
  */
+const LAST_NATIVE_THEME_KEY = 'voco_last_native_theme_id';
+
 export async function syncThemeToNative(themeId: string): Promise<void> {
   if (!Capacitor.isNativePlatform()) return;
+  if (getStorageItem(LAST_NATIVE_THEME_KEY) === themeId) return;
   try {
     await VocoScheduler.saveTheme({ themeId });
+    setStorageItem(LAST_NATIVE_THEME_KEY, themeId);
   } catch (err) {
     console.warn('[Voco] syncThemeToNative note:', err);
   }
@@ -649,6 +667,7 @@ export async function getStrictCountsState(): Promise<StrictCountsState> {
     return computeStrictCountsSummary(0, 0, savedLimit, savedStrict);
   }
   try {
+    await flushNativeWordSync();
     const res = await VocoScheduler.getStrictState();
     if (res) {
       const limit =
@@ -697,6 +716,161 @@ export async function syncStrictModeFromNative(): Promise<boolean> {
   return isStrictModeEnabled();
 }
 
+export interface SyncWordsOptions {
+  immediate?: boolean;
+}
+
+const NATIVE_POOL_SIG_STORAGE_KEY = 'voco_native_word_pool_sig';
+const NATIVE_WORD_SYNC_DEBOUNCE_MS = 500;
+
+let inMemorySyncedPoolSig: string | null = null;
+let pendingSyncTimer: ReturnType<typeof setTimeout> | null = null;
+let pendingSyncWords: VocabularyWord[] | null = null;
+let pendingSyncSignature: string | null = null;
+let pendingSyncWaiters: Array<() => void> = [];
+let inFlightNativeSyncPromise: Promise<void> = Promise.resolve();
+
+function hashStringFNV(str: string, h1: number, h2: number): [number, number] {
+  for (let i = 0; i < str.length; i++) {
+    const c = str.charCodeAt(i);
+    h1 = Math.imul(h1 ^ c, 0x01000193) >>> 0;
+    h2 = Math.imul(h2 ^ ((c + i) & 0xff), 0x85ebca6b) >>> 0;
+  }
+  // Separator code to avoid boundary collisions like ('ab','c') vs ('a','bc')
+  h1 = Math.imul(h1 ^ 0x1f, 0x01000193) >>> 0;
+  h2 = Math.imul(h2 ^ 0x1f, 0x85ebca6b) >>> 0;
+  return [h1, h2];
+}
+
+function deduplicateWordsById(words: VocabularyWord[]): VocabularyWord[] {
+  const seenIds = new Set<string>();
+  return words.filter((w) => {
+    if (!w.id || seenIds.has(w.id)) return false;
+    seenIds.add(w.id);
+    return true;
+  });
+}
+
+function computeNativePoolSignature(uniqueWords: VocabularyWord[]): string {
+  let h1 = 0x811c9dc5;
+  let h2 = 0x9e3779b9;
+  for (let i = 0; i < uniqueWords.length; i++) {
+    const w = uniqueWords[i];
+    [h1, h2] = hashStringFNV(w.id, h1, h2);
+    [h1, h2] = hashStringFNV(w.word || '', h1, h2);
+    [h1, h2] = hashStringFNV(w.meaning || '', h1, h2);
+    [h1, h2] = hashStringFNV(w.example || '', h1, h2);
+    [h1, h2] = hashStringFNV(w.hindiMeaning || '', h1, h2);
+    [h1, h2] = hashStringFNV(w.hindiExample || '', h1, h2);
+    const opts = w.options || [];
+    for (let j = 0; j < opts.length; j++) {
+      [h1, h2] = hashStringFNV(opts[j] || '', h1, h2);
+    }
+    const idx = typeof w.correctIndex === 'number' ? String(w.correctIndex) : '0';
+    [h1, h2] = hashStringFNV(idx, h1, h2);
+  }
+  return `${uniqueWords.length}:${h1.toString(16)}:${h2.toString(16)}`;
+}
+
+function getLastSyncedPoolSignature(): string | null {
+  if (inMemorySyncedPoolSig !== null) return inMemorySyncedPoolSig;
+  const saved = getStorageItem(NATIVE_POOL_SIG_STORAGE_KEY);
+  if (saved) {
+    inMemorySyncedPoolSig = saved;
+  }
+  return inMemorySyncedPoolSig;
+}
+
+function recordSyncedPoolSignature(sig: string): void {
+  inMemorySyncedPoolSig = sig;
+  setStorageItem(NATIVE_POOL_SIG_STORAGE_KEY, sig);
+}
+
+function serializeNativeWordsPayload(uniqueWords: VocabularyWord[]): string {
+  return JSON.stringify(
+    uniqueWords.map((w) => ({
+      id: w.id,
+      word: w.word,
+      meaning: w.meaning,
+      example: w.example || '',
+      hindiMeaning: w.hindiMeaning || '',
+      hindiExample: w.hindiExample || '',
+      options: w.options || [],
+      correctIndex: typeof w.correctIndex === 'number' ? w.correctIndex : 0,
+    }))
+  );
+}
+
+function resolveWaiters(waiters: Array<() => void>): void {
+  for (const resolve of waiters) {
+    try {
+      resolve();
+    } catch {}
+  }
+}
+
+function cancelPendingNativeWordSync(): void {
+  if (pendingSyncTimer !== null) {
+    clearTimeout(pendingSyncTimer);
+    pendingSyncTimer = null;
+  }
+  pendingSyncWords = null;
+  pendingSyncSignature = null;
+  if (pendingSyncWaiters.length > 0) {
+    const waiters = pendingSyncWaiters;
+    pendingSyncWaiters = [];
+    resolveWaiters(waiters);
+  }
+}
+
+async function performNativeWordSync(uniqueWords: VocabularyWord[], signature: string): Promise<void> {
+  if (signature === getLastSyncedPoolSignature()) {
+    return;
+  }
+  const wordsData = serializeNativeWordsPayload(uniqueWords);
+  try {
+    const res = await VocoScheduler.updateWords({ words: wordsData });
+    if (!res || res.success !== false) {
+      recordSyncedPoolSignature(signature);
+    }
+  } catch (err) {
+    console.warn('[Voco] syncWordsWithNativeScheduler note:', err);
+  }
+}
+
+/**
+ * Flushes any queued debounced word pool sync immediately over the native bridge.
+ */
+export async function flushNativeWordSync(): Promise<void> {
+  if (!Capacitor.isNativePlatform()) {
+    cancelPendingNativeWordSync();
+    return;
+  }
+  if (pendingSyncTimer !== null) {
+    clearTimeout(pendingSyncTimer);
+    pendingSyncTimer = null;
+  }
+  const wordsToSync = pendingSyncWords;
+  const sigToSync = pendingSyncSignature;
+  const waiters = pendingSyncWaiters;
+  pendingSyncWords = null;
+  pendingSyncSignature = null;
+  pendingSyncWaiters = [];
+
+  if (wordsToSync && sigToSync) {
+    const prev = inFlightNativeSyncPromise;
+    inFlightNativeSyncPromise = prev
+      .catch(() => {})
+      .then(() => performNativeWordSync(wordsToSync, sigToSync));
+  }
+
+  try {
+    await inFlightNativeSyncPromise;
+  } finally {
+    resolveWaiters(waiters);
+  }
+}
+
 export async function scheduleNativeReminders(
   words: VocabularyWord[],
   intervalMinutes: number
@@ -705,20 +879,11 @@ export async function scheduleNativeReminders(
   if (!words || words.length === 0) return false;
 
   try {
+    cancelPendingNativeWordSync();
     await ensureNotificationChannel();
 
-    const wordsData = JSON.stringify(
-      words.map((w) => ({
-        id: w.id,
-        word: w.word,
-        meaning: w.meaning,
-        example: w.example || '',
-        hindiMeaning: w.hindiMeaning || '',
-        hindiExample: w.hindiExample || '',
-        options: w.options || [],
-        correctIndex: typeof w.correctIndex === 'number' ? w.correctIndex : 0,
-      }))
-    );
+    const uniqueWords = deduplicateWordsById(words);
+    const wordsData = serializeNativeWordsPayload(uniqueWords);
 
     const result = await VocoScheduler.startReminders({
       intervalMinutes,
@@ -728,6 +893,8 @@ export async function scheduleNativeReminders(
     if (result && result.success === false) {
       return false;
     }
+
+    recordSyncedPoolSignature(computeNativePoolSignature(uniqueWords));
 
     if (result && result.nextTrigger) {
       setNextReminderTimestamp(result.nextTrigger);
@@ -748,32 +915,58 @@ export async function scheduleNativeReminders(
 /**
  * Updates the native Android persisted word bank so subsequent reminders rotate new words
  * and prunes queued/strict words no longer in the selected pool.
+ * Skips redundant bridge transfers when the pool signature did not change, and debounces
+ * rapid sequential updates by 500ms unless options.immediate is true.
  */
-export async function syncWordsWithNativeScheduler(words: VocabularyWord[]): Promise<void> {
+export async function syncWordsWithNativeScheduler(
+  words: VocabularyWord[],
+  options: SyncWordsOptions = {}
+): Promise<void> {
   if (!Capacitor.isNativePlatform()) return;
-  try {
-    const seenIds = new Set<string>();
-    const uniqueWords = words.filter((w) => {
-      if (!w.id || seenIds.has(w.id)) return false;
-      seenIds.add(w.id);
-      return true;
-    });
-    const wordsData = JSON.stringify(
-      uniqueWords.map((w) => ({
-        id: w.id,
-        word: w.word,
-        meaning: w.meaning,
-        example: w.example || '',
-        hindiMeaning: w.hindiMeaning || '',
-        hindiExample: w.hindiExample || '',
-        options: w.options || [],
-        correctIndex: typeof w.correctIndex === 'number' ? w.correctIndex : 0,
-      }))
-    );
-    await VocoScheduler.updateWords({ words: wordsData });
-  } catch (err) {
-    console.warn('[Voco] syncWordsWithNativeScheduler note:', err);
+
+  const uniqueWords = deduplicateWordsById(words);
+  const signature = computeNativePoolSignature(uniqueWords);
+
+  if (signature === getLastSyncedPoolSignature()) {
+    cancelPendingNativeWordSync();
+    return;
   }
+
+  if (options.immediate) {
+    if (pendingSyncTimer !== null) {
+      clearTimeout(pendingSyncTimer);
+      pendingSyncTimer = null;
+    }
+    const priorWaiters = pendingSyncWaiters;
+    pendingSyncWords = null;
+    pendingSyncSignature = null;
+    pendingSyncWaiters = [];
+
+    const prev = inFlightNativeSyncPromise;
+    inFlightNativeSyncPromise = prev
+      .catch(() => {})
+      .then(() => performNativeWordSync(uniqueWords, signature));
+    try {
+      await inFlightNativeSyncPromise;
+    } finally {
+      resolveWaiters(priorWaiters);
+    }
+    return;
+  }
+
+  if (pendingSyncTimer !== null) {
+    clearTimeout(pendingSyncTimer);
+    pendingSyncTimer = null;
+  }
+  pendingSyncWords = uniqueWords;
+  pendingSyncSignature = signature;
+
+  return new Promise<void>((resolve) => {
+    pendingSyncWaiters.push(resolve);
+    pendingSyncTimer = setTimeout(() => {
+      void flushNativeWordSync();
+    }, NATIVE_WORD_SYNC_DEBOUNCE_MS);
+  });
 }
 
 /**
@@ -828,7 +1021,7 @@ export async function scheduleTestNotificationWithStatus(
 ): Promise<TestNotificationResult> {
   if (!Capacitor.isNativePlatform()) return { sent: false };
   try {
-    await ensureNotificationChannel();
+    await Promise.all([flushNativeWordSync(), ensureNotificationChannel()]);
     const res = await VocoScheduler.sendTestNotification({
       wordId: word.id,
       word: word.word,

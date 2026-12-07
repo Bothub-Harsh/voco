@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState, useCallback, useMemo } from 'react';
+import React, { Suspense, lazy, useEffect, useRef, useState, useCallback, useMemo } from 'react';
 import {
   Sun,
   Settings,
@@ -25,7 +25,7 @@ import {
   getDailyScheduleConfig,
 } from '../services/notifications';
 import { getOrderedMorningImages } from '../services/morningImages';
-import { MorningImageLightbox } from './MorningImageLightbox';
+const MorningImageLightbox = lazy(() => import('./MorningImageLightbox'));
 
 export interface MorningNoteScreenProps {
   title?: string;
@@ -1049,15 +1049,19 @@ export const MorningNoteScreen: React.FC<MorningNoteScreenProps> = ({
         )}
       </div>
 
-      {/* Fullscreen Zoom Viewer */}
+      {/* Fullscreen Zoom Viewer (Lazy) */}
       {lightboxSlide && (
-        <MorningImageLightbox
-          imageUrl={lightboxSlide.url}
-          alt={lightboxSlide.alt}
-          slideLabel={lightboxSlide.label}
-          onClose={closeLightboxFromUi}
-        />
+        <Suspense fallback={null}>
+          <MorningImageLightbox
+            imageUrl={lightboxSlide.url}
+            alt={lightboxSlide.alt}
+            slideLabel={lightboxSlide.label}
+            onClose={closeLightboxFromUi}
+          />
+        </Suspense>
       )}
     </div>
   );
 };
+
+export default MorningNoteScreen;

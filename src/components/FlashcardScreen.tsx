@@ -293,3 +293,5 @@ export const FlashcardScreen: React.FC<FlashcardScreenProps> = ({
 
   return createPortal(content, document.body);
 };
+
+export default FlashcardScreen;

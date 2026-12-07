@@ -194,7 +194,7 @@ export const BottomSheet: React.FC<BottomSheetProps> = ({
     >
       {/* ── Dim Overlay / Backdrop ── */}
       <div
-        className="fixed inset-0 backdrop-blur-xs transition-opacity animate-sheet-backdrop bg-voco-scrim"
+        className="fixed inset-0 transition-opacity animate-sheet-backdrop bg-voco-scrim"
         style={{ zIndex: zIndexOverlay }}
         onClick={handleBackdropClick}
       />

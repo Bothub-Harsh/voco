@@ -17,6 +17,25 @@ export default defineConfig({
     outDir: 'dist',
     assetsDir: 'assets',
     sourcemap: false,
+    rollupOptions: {
+      output: {
+        manualChunks(id) {
+          const norm = id.replace(/\\/g, '/');
+          if (norm.includes('/node_modules/')) {
+            if (
+              norm.includes('/node_modules/react/') ||
+              norm.includes('/node_modules/react-dom/') ||
+              norm.includes('/node_modules/scheduler/')
+            ) {
+              return 'vendor-react';
+            }
+            if (norm.includes('/node_modules/@capacitor/') || norm.includes('/node_modules/idb/')) {
+              return 'vendor-platform';
+            }
+          }
+          return undefined;
+        },
+      },
+    },
   },
 });
-

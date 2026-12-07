@@ -80,8 +80,11 @@ export const QuizScreen: React.FC<QuizScreenProps> = ({
     };
   }, [onClose]);
 
-  // Reset local selection state whenever a fresh quiz session is provided
+  // Reset local selection state only when switching to a different quiz session
+  const prevQuizRef = useRef<ActiveQuizSession>(quiz);
   useEffect(() => {
+    if (prevQuizRef.current === quiz) return;
+    prevQuizRef.current = quiz;
     setSelectedIndex(null);
     setHasSubmitted(false);
     setIsSpeaking(false);
@@ -463,3 +466,5 @@ export const QuizScreen: React.FC<QuizScreenProps> = ({
     document.body
   );
 };
+
+export default QuizScreen;

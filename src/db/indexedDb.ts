@@ -927,6 +927,109 @@ export async function getReminderWordPool(selectedSectionIds?: string[]): Promis
   return allWords.filter((w) => wordIdSet.has(w.id));
 }
 
+export interface VocabularySnapshot {
+  words: VocabularyWord[];
+  sections: WordSection[];
+  sectionWordCounts: Record<string, number>;
+  wordSectionMap: Record<string, string[]>;
+  selectedReminderSectionIds: string[];
+  reminderPool: VocabularyWord[];
+  needsStarterSeed: boolean;
+}
+
+/**
+ * Reads words, sections, and memberships in a single Promise.all snapshot and derives
+ * counts, mappings, sanitized reminder section IDs, and the active reminder word pool in memory.
+ */
+export async function getVocabularySnapshot(explicitReminderIds?: string[]): Promise<VocabularySnapshot> {
+  const db = await getDB();
+  const [rawWords, rawSections, memberships] = await Promise.all([
+    db.getAll('words'),
+    db.getAll('sections'),
+    db.getAll('word_sections'),
+  ]);
+
+  const words = rawWords.sort((a, b) => b.dateAdded - a.dateAdded);
+  const userSections = rawSections
+    .filter((s) => s.id !== ALL_WORDS_SECTION_ID)
+    .sort((a, b) => a.createdAt - b.createdAt);
+  const sections = [DEFAULT_ALL_WORDS_SECTION, ...userSections];
+
+  const validWordIds = new Set(words.map((w) => w.id));
+  const sectionWordCounts: Record<string, number> = {
+    [ALL_WORDS_SECTION_ID]: words.length,
+  };
+  const wordSectionMap: Record<string, string[]> = {};
+
+  for (const m of memberships) {
+    if (!validWordIds.has(m.wordId)) continue;
+    sectionWordCounts[m.sectionId] = (sectionWordCounts[m.sectionId] || 0) + 1;
+    if (!wordSectionMap[m.wordId]) {
+      wordSectionMap[m.wordId] = [ALL_WORDS_SECTION_ID];
+    }
+    if (!wordSectionMap[m.wordId].includes(m.sectionId)) {
+      wordSectionMap[m.wordId].push(m.sectionId);
+    }
+  }
+
+  const rawSelected =
+    explicitReminderIds && explicitReminderIds.length > 0
+      ? explicitReminderIds
+      : getReminderSelectedSectionIds();
+
+  let sanitizedIds: string[];
+  if (
+    !Array.isArray(rawSelected) ||
+    rawSelected.length === 0 ||
+    rawSelected.includes(ALL_WORDS_SECTION_ID)
+  ) {
+    sanitizedIds = [ALL_WORDS_SECTION_ID];
+  } else {
+    const validCustomIds = new Set(userSections.map((s) => s.id));
+    const dedup: string[] = [];
+    const seen = new Set<string>();
+    for (const id of rawSelected) {
+      if (validCustomIds.has(id) && !seen.has(id)) {
+        seen.add(id);
+        dedup.push(id);
+      }
+    }
+    sanitizedIds = dedup.length > 0 ? dedup : [ALL_WORDS_SECTION_ID];
+  }
+
+  if (
+    !explicitReminderIds &&
+    (sanitizedIds.length !== rawSelected.length ||
+      sanitizedIds.some((id, idx) => id !== rawSelected[idx]))
+  ) {
+    setReminderSelectedSectionIds(sanitizedIds);
+  }
+
+  let reminderPool: VocabularyWord[];
+  if (sanitizedIds.includes(ALL_WORDS_SECTION_ID)) {
+    reminderPool = words;
+  } else {
+    const selectedSet = new Set(sanitizedIds);
+    const poolWordIds = new Set<string>();
+    for (const m of memberships) {
+      if (selectedSet.has(m.sectionId) && validWordIds.has(m.wordId)) {
+        poolWordIds.add(m.wordId);
+      }
+    }
+    reminderPool = words.filter((w) => poolWordIds.has(w.id));
+  }
+
+  return {
+    words,
+    sections,
+    sectionWordCounts,
+    wordSectionMap,
+    selectedReminderSectionIds: sanitizedIds,
+    reminderPool,
+    needsStarterSeed: words.length === 0,
+  };
+}
+
 // ─────────────────────────────────────────────────────────────
 // ── Morning Note Images Store ───────────────────────────────
 // ─────────────────────────────────────────────────────────────

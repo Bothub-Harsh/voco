@@ -24,6 +24,9 @@ import com.getcapacitor.annotation.Permission;
 import java.io.File;
 import java.io.FileWriter;
 import java.util.Locale;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.atomic.AtomicLong;
 
 @CapacitorPlugin(name = "VocoNotificationScheduler", permissions = {
         @Permission(strings = { Manifest.permission.POST_NOTIFICATIONS }, alias = "notifications")
@@ -34,6 +37,21 @@ public class VocoNotificationPlugin extends Plugin {
     // ── Text-to-Speech engine ──
     private TextToSpeech tts;
     private boolean ttsReady = false;
+
+    // ── Single-thread background executor for async word pool syncs ──
+    private ExecutorService wordSyncExecutor;
+    private final AtomicLong latestWordSyncSeq = new AtomicLong(0);
+
+    private synchronized ExecutorService getWordSyncExecutor() {
+        if (wordSyncExecutor == null || wordSyncExecutor.isShutdown()) {
+            wordSyncExecutor = Executors.newSingleThreadExecutor(r -> {
+                Thread t = new Thread(r, "VocoWordSyncWorker");
+                t.setDaemon(true);
+                return t;
+            });
+        }
+        return wordSyncExecutor;
+    }
 
     @Override
     public void load() {
@@ -284,12 +302,24 @@ public class VocoNotificationPlugin extends Plugin {
 
     @PluginMethod
     public void updateWords(PluginCall call) {
-        String wordsJson = call.getString("words", "[]");
-        Context ctx = getContext();
-        VocoAlarmScheduler.updateWordsAndPruneQueue(ctx, wordsJson);
-        JSObject ret = new JSObject();
-        ret.put("success", true);
-        call.resolve(ret);
+        final String wordsJson = call.getString("words", "[]");
+        final Context ctx = getContext().getApplicationContext();
+        final long seq = latestWordSyncSeq.incrementAndGet();
+        getWordSyncExecutor().execute(() -> {
+            try {
+                if (seq == latestWordSyncSeq.get()) {
+                    VocoAlarmScheduler.updateWordsAndPruneQueue(ctx, wordsJson);
+                }
+                JSObject ret = new JSObject();
+                ret.put("success", true);
+                call.resolve(ret);
+            } catch (Exception e) {
+                Log.e(TAG, "Background updateWords failed", e);
+                JSObject ret = new JSObject();
+                ret.put("success", false);
+                call.resolve(ret);
+            }
+        });
     }
 
     @PluginMethod
@@ -815,6 +845,10 @@ public class VocoNotificationPlugin extends Plugin {
     @Override
     protected void handleOnDestroy() {
         super.handleOnDestroy();
+        if (wordSyncExecutor != null) {
+            wordSyncExecutor.shutdown();
+            wordSyncExecutor = null;
+        }
         if (tts != null) {
             tts.stop();
             tts.shutdown();

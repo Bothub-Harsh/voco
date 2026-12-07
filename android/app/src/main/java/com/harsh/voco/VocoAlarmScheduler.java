@@ -1340,7 +1340,8 @@ public class VocoAlarmScheduler {
         if (!lastId.isEmpty() && !validIds.contains(lastId)) {
             poolEditor.remove(KEY_LAST_WORD_ID);
         }
-        poolEditor.apply();
+        // Called from VocoWordSyncWorker background thread: commit() avoids QueuedWork blocking Android UI thread
+        poolEditor.commit();
 
         NotificationManager nm = (NotificationManager) context.getSystemService(Context.NOTIFICATION_SERVICE);
 

@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useCallback, useMemo } from 'react';
 import { RefreshCw, BookOpen, Clock, AlertTriangle } from 'lucide-react';
 import type { StoryGenerationResult } from '../services/api';
+import { useStoryCooldownSeconds } from '../services/storyCooldown';
 import { BottomSheet } from './BottomSheet';
 
 export type StoryResult = StoryGenerationResult;
@@ -16,8 +17,8 @@ interface StoryModalProps {
   progressStatus: string;
   /** Error message if generation failed */
   error: string | null;
-  /** Remaining cooldown time in seconds */
-  cooldownSeconds: number;
+  /** Remaining cooldown time in seconds (optional; otherwise reads leaf cooldown store) */
+  cooldownSeconds?: number;
   /** Total saved words in the vocabulary bank */
   totalSavedWords: number;
   /** Called when user clicks Regenerate */
@@ -168,9 +169,10 @@ export const StoryModal: React.FC<StoryModalProps> = ({
     });
   }, [story?.story]);
 
+  const liveCooldownSeconds = useStoryCooldownSeconds(cooldownSeconds);
   const wordsUsedCount = story?.wordsUsedCount ?? story?.wordsUsed?.length ?? 0;
   const totalWordsCount = story?.totalWords ?? totalSavedWords;
-  const isCooldownActive = cooldownSeconds > 0;
+  const isCooldownActive = liveCooldownSeconds > 0;
 
   const titleNode = (
     <div className="min-w-0">
@@ -245,7 +247,7 @@ export const StoryModal: React.FC<StoryModalProps> = ({
                 {isCooldownActive ? (
                   <>
                     <Clock className="w-3.5 h-3.5" />
-                    <span>Create another in {formatCooldown(cooldownSeconds)}</span>
+                    <span>Create another in {formatCooldown(liveCooldownSeconds)}</span>
                   </>
                 ) : (
                   <>
@@ -444,3 +446,5 @@ export const StoryModal: React.FC<StoryModalProps> = ({
     </>
   );
 };
+
+export default StoryModal;

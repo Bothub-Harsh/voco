@@ -152,7 +152,7 @@ export const PracticeFlashcardScreen: React.FC<PracticeFlashcardScreenProps> = (
         const nextState = { ...currentState, vocoFlashcardPractice: true };
         delete nextState.vocoBottomSheet;
         window.history.replaceState(nextState, '');
-      } else {
+      } else if (!currentState.vocoFlashcardPractice) {
         window.history.pushState({ ...currentState, vocoFlashcardPractice: true }, '');
       }
     } catch {}
@@ -917,3 +917,5 @@ export const PracticeFlashcardScreen: React.FC<PracticeFlashcardScreenProps> = (
     document.body
   );
 };
+
+export default PracticeFlashcardScreen;

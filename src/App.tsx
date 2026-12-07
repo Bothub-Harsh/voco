@@ -1,7 +1,6 @@
-import { useState, useEffect, useCallback, useRef } from 'react';
+import { Suspense, lazy, useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import type { VocabularyWord, BackendStatus, StorageStatus, ActiveQuizSession, WordSection } from './types';
 import {
-  getAllWords,
   saveWord,
   saveManualWord,
   updateWord,
@@ -11,7 +10,7 @@ import {
   seedInitialWordIfEmpty,
   requestPersistentStorage,
   migrateFromLocalStorageIfPresent,
-  getAllSections,
+  getVocabularySnapshot,
   createSection,
   renameSection,
   deleteSection,
@@ -20,12 +19,9 @@ import {
   undoDeleteSection,
   type MergeSectionResult,
   type DeleteSectionResult,
-  getSectionWordCounts,
   addWordsToSection,
   removeWordsFromSection,
   setWordSections,
-  getWordSectionMapping,
-  getReminderSelectedSectionIds,
   setReminderSelectedSectionIds,
   getReminderWordPool,
   ALL_WORDS_SECTION_ID,
@@ -56,6 +52,7 @@ import {
   isNativeApp,
   scheduleNativeReminders,
   syncWordsWithNativeScheduler,
+  flushNativeWordSync,
   cancelAllNativeReminders,
   scheduleTestNotificationWithStatus,
   getNativeReminderStatus,
@@ -66,6 +63,7 @@ import {
   dequeuePendingNotification,
   removePendingNotificationByWordId,
   type PendingNotificationItem,
+  isStrictModeEnabled,
   setStrictModeEnabled,
   syncStrictModeFromNative,
   setupMorningNoteListener,
@@ -73,18 +71,19 @@ import {
   markMorningNoteRead,
   getDailyScheduleConfig,
 } from './services/notifications';
+import {
+  getStoryCooldownSeconds,
+  startStoryCooldown,
+  syncServerStoryCooldown,
+} from './services/storyCooldown';
 import { Header } from './components/Header';
 import { AddWordForm } from './components/AddWordForm';
 import { ReminderControls } from './components/ReminderControls';
 import { WordList } from './components/WordList';
-import { QuizScreen } from './components/QuizScreen';
 import { BottomNav, type TabId } from './components/BottomNav';
 import { SettingsTab } from './components/SettingsTab';
-import { FlashcardScreen } from './components/FlashcardScreen';
-import { StoryModal, type StoryResult } from './components/StoryModal';
-import { MorningNoteScreen } from './components/MorningNoteScreen';
+import type { StoryResult } from './components/StoryModal';
 import { PracticeModePickerSheet } from './components/PracticeModePickerSheet';
-import { PracticeFlashcardScreen } from './components/PracticeFlashcardScreen';
 import {
   createFlashcardQueue,
   MIN_MCQ_WORDS,
@@ -97,13 +96,87 @@ import {
 import {
   formatReminderSectionsSummary,
   hasSavedReminderSectionChoice,
-  sanitizeReminderSectionIds,
 } from './services/reminderSelection';
-import { initTheme, toggleTheme, setTheme as setGlobalTheme, type ThemeId } from './services/theme';
-import { initStyle, setStyle as setGlobalStyle, type StyleId } from './services/style';
+import { getCurrentTheme, toggleTheme, setTheme as setGlobalTheme, type ThemeId } from './services/theme';
+import { getCurrentStyle, setStyle as setGlobalStyle, type StyleId } from './services/style';
 import { CheckCircle2 } from 'lucide-react';
 
+const QuizScreen = lazy(() => import('./components/QuizScreen'));
+const FlashcardScreen = lazy(() => import('./components/FlashcardScreen'));
+const StoryModal = lazy(() => import('./components/StoryModal'));
+const MorningNoteScreen = lazy(() => import('./components/MorningNoteScreen'));
+const PracticeFlashcardScreen = lazy(() => import('./components/PracticeFlashcardScreen'));
+
 const TABS: TabId[] = ['add', 'saved', 'settings'];
+const RESUME_SYNC_COOLDOWN_MS = 10_000;
+const LEGACY_LOCAL_STORAGE_KEYS = [
+  'my_vocabulary_words',
+  'saved_words',
+  'my_vocab_words',
+  'vocab_words',
+];
+
+function preloadPracticeScreens(): void {
+  void import('./components/QuizScreen');
+  void import('./components/PracticeFlashcardScreen');
+  void import('./components/FlashcardScreen');
+}
+
+function scheduleAfterFirstPaint(task: () => void, idleTimeoutMs = 600): () => void {
+  let cancelled = false;
+  let raf1 = 0;
+  let raf2 = 0;
+  let timerId: ReturnType<typeof setTimeout> | null = null;
+  let idleId: number | null = null;
+
+  const run = () => {
+    if (!cancelled) task();
+  };
+
+  raf1 = requestAnimationFrame(() => {
+    raf2 = requestAnimationFrame(() => {
+      if (cancelled) return;
+      const w = window as unknown as {
+        requestIdleCallback?: (cb: () => void, opts?: { timeout: number }) => number;
+        cancelIdleCallback?: (id: number) => void;
+      };
+      if (typeof w.requestIdleCallback === 'function') {
+        idleId = w.requestIdleCallback(run, { timeout: idleTimeoutMs });
+      } else {
+        timerId = setTimeout(run, 50);
+      }
+    });
+  });
+
+  return () => {
+    cancelled = true;
+    if (raf1) cancelAnimationFrame(raf1);
+    if (raf2) cancelAnimationFrame(raf2);
+    if (timerId !== null) clearTimeout(timerId);
+    const w = window as unknown as { cancelIdleCallback?: (id: number) => void };
+    if (idleId !== null && typeof w.cancelIdleCallback === 'function') {
+      w.cancelIdleCallback(idleId);
+    }
+  };
+}
+
+interface PracticeAllSessionState {
+  words: VocabularyWord[];
+  currentIndex: number;
+  answers: { wordId: string; correct: boolean }[];
+  isCompleted: boolean;
+}
+
+interface QuizModalState {
+  quiz: ActiveQuizSession;
+  practiceAll: PracticeAllSessionState | null;
+}
+
+const LazyOverlayFallback: React.FC = () => (
+  <div className="fixed inset-0 z-50 bg-voco-scrim flex items-center justify-center">
+    <div className="w-7 h-7 rounded-pill border-2 border-voco-accent border-t-transparent animate-spin" />
+  </div>
+);
 
 function notifyVocabSync(): void {
   try {
@@ -124,14 +197,14 @@ const SWIPE_MAX_MS = 700;
 
 export function App() {
   // ─── UI State ───
-  const [theme, setTheme] = useState<ThemeId>(() => initTheme());
-  const [appStyle, setAppStyle] = useState<StyleId>(() => initStyle());
+  const [theme, setTheme] = useState<ThemeId>(() => getCurrentTheme());
+  const [appStyle, setAppStyle] = useState<StyleId>(() => getCurrentStyle());
   const [activeTab, setActiveTab] = useState<TabId>('add');
   const [successMessage, setSuccessMessage] = useState<boolean>(false);
 
   // ─── Vocabulary & Database State ───
   const [words, setWords] = useState<VocabularyWord[]>([]);
-  const [activeQuizSession, setActiveQuizSession] = useState<ActiveQuizSession | null>(null);
+  const [quizModalState, setQuizModalState] = useState<QuizModalState | null>(null);
   const [isLoading, setIsLoading] = useState<boolean>(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [lastFailedWord, setLastFailedWord] = useState<string | null>(null);
@@ -146,13 +219,7 @@ export function App() {
     message: 'Local database ready',
   });
 
-  // ─── Practice All Words State ───
-  const [practiceAllSession, setPracticeAllSession] = useState<{
-    words: VocabularyWord[];
-    currentIndex: number;
-    answers: { wordId: string; correct: boolean }[];
-    isCompleted: boolean;
-  } | null>(null);
+  // ─── Practice Picker & Flashcard Sessions ───
   const [practicePickerContext, setPracticePickerContext] = useState<{
     sectionId: string;
     sectionName: string;
@@ -180,35 +247,36 @@ export function App() {
   const [storyError, setStoryError] = useState<string | null>(null);
   const [storyProgressPercent, setStoryProgressPercent] = useState<number>(0);
   const [storyProgressStatus, setStoryProgressStatus] = useState<string>('Preparing your vocabulary...');
-  const [storyCooldownSeconds, setStoryCooldownSeconds] = useState<number>(() => {
-    try {
-      const saved = localStorage.getItem('voco_story_last_completed_timestamp');
-      if (saved) {
-        const lastTime = parseInt(saved, 10);
-        const elapsedSec = Math.floor((Date.now() - lastTime) / 1000);
-        if (elapsedSec < 300) {
-          return 300 - elapsedSec;
-        }
-      }
-    } catch {}
-    return 0;
-  });
 
   const refreshPendingQueue = useCallback(() => {
-    setPendingNotificationQueue(getPendingNotificationQueue());
+    const next = getPendingNotificationQueue();
+    setPendingNotificationQueue((prev) => {
+      if (
+        prev.length === next.length &&
+        prev.every((item, i) => item.wordId === next[i]?.wordId && item.timestamp === next[i]?.timestamp)
+      ) {
+        return prev;
+      }
+      return next;
+    });
   }, []);
 
   // ─── Reminder & Notification State ───
   const [remindersActive, setRemindersActiveState] = useState<boolean>(isRemindersActive());
   const [reminderInterval, setReminderInterval] = useState<number>(getSavedReminderInterval());
-  const [secondsRemaining, setSecondsRemaining] = useState<number | null>(null);
   const [permission, setPermission] = useState<NotificationPermission | 'unsupported'>(
     getNotificationPermission()
   );
 
-  // Keep a ref to words so the reminder interval closure always has the latest words
+  // Refs synced synchronously for background/interval/resume comparisons
   const wordsRef = useRef<VocabularyWord[]>(words);
   wordsRef.current = words;
+  const remindersActiveRef = useRef<boolean>(remindersActive);
+  remindersActiveRef.current = remindersActive;
+  const reminderIntervalRef = useRef<number>(reminderInterval);
+  reminderIntervalRef.current = reminderInterval;
+  const permissionRef = useRef<NotificationPermission | 'unsupported'>(permission);
+  permissionRef.current = permission;
 
   // ─── Word Sections & Strict Mode State ───
   const [sections, setSections] = useState<WordSection[]>([DEFAULT_ALL_WORDS_SECTION]);
@@ -216,68 +284,52 @@ export function App() {
   const [sectionWordCounts, setSectionWordCounts] = useState<Record<string, number>>({});
   const [wordSectionMap, setWordSectionMap] = useState<Record<string, string[]>>({});
   const [selectedReminderSectionIds, setSelectedReminderSectionIds] = useState<string[]>([ALL_WORDS_SECTION_ID]);
-  const [strictMode, setStrictMode] = useState<boolean>(false);
+  const [strictMode, setStrictMode] = useState<boolean>(() => isStrictModeEnabled());
+  const strictModeRef = useRef<boolean>(strictMode);
+  strictModeRef.current = strictMode;
   const [reminderPool, setReminderPool] = useState<VocabularyWord[]>([]);
   const [reminderSheetMode, setReminderSheetMode] = useState<ReminderSheetMode | null>(null);
   const [showMorningNote, setShowMorningNote] = useState<boolean>(false);
   const isStartingRemindersRef = useRef<boolean>(false);
+  const initializedRef = useRef<boolean>(false);
+  const lastDataRefreshAtRef = useRef<number>(0);
 
-  // ─── Data Loading ───
-  const refreshSectionsData = useCallback(async () => {
-    try {
-      const [allSecs, counts, mapping, rawReminderSecIds, rawPool, isStrict] = await Promise.all([
-        getAllSections(),
-        getSectionWordCounts(),
-        getWordSectionMapping(),
-        getReminderSelectedSectionIds(),
-        getReminderWordPool(),
-        syncStrictModeFromNative(),
-      ]);
-      const reminderSecIds = sanitizeReminderSectionIds(rawReminderSecIds, allSecs);
-      let pool = rawPool;
-      if (
-        reminderSecIds.length !== rawReminderSecIds.length ||
-        reminderSecIds.some((id, i) => id !== rawReminderSecIds[i])
-      ) {
-        setReminderSelectedSectionIds(reminderSecIds);
-        pool = await getReminderWordPool(reminderSecIds);
+  // ─── Data Loading (Single Promise.all Snapshot) ───
+  const applyVocabularySnapshot = useCallback((snap: Awaited<ReturnType<typeof getVocabularySnapshot>>) => {
+    setWords(snap.words);
+    setSections(snap.sections);
+    setSectionWordCounts(snap.sectionWordCounts);
+    setWordSectionMap(snap.wordSectionMap);
+    setSelectedReminderSectionIds(snap.selectedReminderSectionIds);
+    setReminderPool(snap.reminderPool);
+  }, []);
+
+  const refreshVocabularyState = useCallback(
+    async (explicitReminderIds?: string[]) => {
+      try {
+        lastDataRefreshAtRef.current = Date.now();
+        const snap = await getVocabularySnapshot(explicitReminderIds);
+        applyVocabularySnapshot(snap);
+        return snap;
+      } catch (err) {
+        console.error('Failed to refresh vocabulary snapshot:', err);
+        setStorageStatus({
+          state: 'error',
+          message: 'Failed to read words from IndexedDB',
+        });
+        return null;
       }
-      setSections(allSecs);
-      setSectionWordCounts(counts);
-      setWordSectionMap(mapping);
-      setSelectedReminderSectionIds(reminderSecIds);
-      setReminderPool(pool);
-      setStrictMode(isStrict);
-      return { allSecs, counts, mapping, reminderSecIds, pool };
-    } catch (e) {
-      console.error('Failed to load sections data:', e);
-      return null;
-    }
-  }, []);
-
-  const refreshWords = useCallback(async () => {
-    try {
-      const loaded = await getAllWords();
-      setWords(loaded);
-      return loaded;
-    } catch (err) {
-      console.error('Failed to load words from IndexedDB:', err);
-      setStorageStatus({
-        state: 'error',
-        message: 'Failed to read words from IndexedDB',
-      });
-      return [];
-    }
-  }, []);
-
-  useEffect(() => {
-    refreshSectionsData();
-  }, [refreshSectionsData]);
+    },
+    [applyVocabularySnapshot]
+  );
 
   // Opens a fresh randomized quiz session for a saved word
   const openQuizForWord = useCallback((word: VocabularyWord) => {
     const freshSession = generateFreshQuizSession(word, wordsRef.current);
-    setActiveQuizSession(freshSession);
+    setQuizModalState({
+      quiz: freshSession,
+      practiceAll: null,
+    });
   }, []);
 
   // Opens a flashcard for a notification word (instead of jumping straight to quiz)
@@ -288,29 +340,33 @@ export function App() {
   // Generates a fresh set of options and distractors for another quiz attempt on the same word
   const handleTryAgainQuiz = useCallback((wordId: string) => {
     const currentWord = wordsRef.current.find((w) => w.id === wordId);
-    if (currentWord) {
-      const prevIdx = activeQuizSession?.correctIndex;
-      const freshSession = generateFreshQuizSession(currentWord, wordsRef.current, prevIdx);
-      setActiveQuizSession(freshSession);
-    }
-  }, [activeQuizSession]);
+    if (!currentWord) return;
+    setQuizModalState((prev) => {
+      if (!prev) return null;
+      const freshSession = generateFreshQuizSession(currentWord, wordsRef.current, prev.quiz.correctIndex);
+      return {
+        ...prev,
+        quiz: freshSession,
+      };
+    });
+  }, []);
 
-  // ─── Section Practice (Mode Picker + MCQ Quiz + Flashcards) ───
-  const launchMcqPracticeSession = useCallback(
-    (pool: VocabularyWord[], shuffle: boolean) => {
-      if (pool.length < MIN_MCQ_WORDS) return;
-      const ordered = shuffle ? shuffleArray(pool) : [...pool];
-      setPracticeAllSession({
+  // ─── Section Practice (Mode Picker + Batched MCQ Quiz + Flashcards) ───
+  const launchMcqPracticeSession = useCallback((pool: VocabularyWord[], shuffle: boolean) => {
+    if (pool.length < MIN_MCQ_WORDS) return;
+    const ordered = shuffle ? shuffleArray(pool) : [...pool];
+    const firstQuiz = generateFreshQuizSession(ordered[0], wordsRef.current);
+    setPracticePickerContext(null);
+    setQuizModalState({
+      quiz: firstQuiz,
+      practiceAll: {
         words: ordered,
         currentIndex: 0,
         answers: [],
         isCompleted: false,
-      });
-      const firstQuiz = generateFreshQuizSession(ordered[0], wordsRef.current);
-      setActiveQuizSession(firstQuiz);
-    },
-    []
-  );
+      },
+    });
+  }, []);
 
   const handleStartPracticeAll = useCallback(() => {
     const targetSectionId = activeSectionId || ALL_WORDS_SECTION_ID;
@@ -340,13 +396,26 @@ export function App() {
     (mode: PracticeMode, shuffle: boolean) => {
       if (!practicePickerContext) return;
       const { sectionId, sectionName, words: pool } = practicePickerContext;
-      setPracticePickerContext(null);
-      if (pool.length === 0) return;
+      if (pool.length === 0) {
+        setPracticePickerContext(null);
+        return;
+      }
 
       if (mode === 'quiz') {
         launchMcqPracticeSession(pool, shuffle);
       } else {
         const queue = createFlashcardQueue(pool, shuffle);
+        // Convert the closing BottomSheet history entry before unmounting it so its
+        // asynchronous history.back() cleanup doesn't race the lazy PracticeFlashcardScreen mount.
+        try {
+          const st = window.history.state;
+          if (st && st.vocoBottomSheet) {
+            const nextState = { ...st, vocoFlashcardPractice: true };
+            delete nextState.vocoBottomSheet;
+            window.history.replaceState(nextState, '');
+          }
+        } catch {}
+        setPracticePickerContext(null);
         setFlashcardPracticeSession({
           sectionId,
           sectionName,
@@ -361,26 +430,40 @@ export function App() {
 
   const handleSwitchFlashcardsToQuiz = useCallback(
     (pool: VocabularyWord[], shuffle: boolean) => {
+      if (pool.length < MIN_MCQ_WORDS) {
+        setFlashcardPracticeSession(null);
+        return;
+      }
+      const ordered = shuffle ? shuffleArray(pool) : [...pool];
+      const firstQuiz = generateFreshQuizSession(ordered[0], wordsRef.current);
       setFlashcardPracticeSession(null);
-      launchMcqPracticeSession(pool, shuffle);
+      setQuizModalState({
+        quiz: firstQuiz,
+        practiceAll: {
+          words: ordered,
+          currentIndex: 0,
+          answers: [],
+          isCompleted: false,
+        },
+      });
     },
-    [launchMcqPracticeSession]
+    []
   );
 
   // ─── Section CRUD Handlers ───
   const handleCreateSection = useCallback(async (name: string) => {
     const created = await createSection(name);
-    await refreshSectionsData();
+    await refreshVocabularyState();
     return created;
-  }, [refreshSectionsData]);
+  }, [refreshVocabularyState]);
 
   const handleBulkWordsCommitted = useCallback(async () => {
-    const updatedList = await refreshWords();
-    const res = await refreshSectionsData();
+    const snap = await refreshVocabularyState();
+    const updatedList = snap?.words ?? wordsRef.current;
     notifyVocabSync();
 
     if (isNativeApp()) {
-      const poolToSync = res?.pool ?? updatedList;
+      const poolToSync = snap?.reminderPool ?? updatedList;
       syncWordsWithNativeScheduler(poolToSync).catch(() => {});
     }
 
@@ -389,143 +472,130 @@ export function App() {
       message: `${updatedList.length} ${updatedList.length === 1 ? 'word' : 'words'} saved locally`,
       lastSavedAt: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
     });
-  }, [refreshWords, refreshSectionsData]);
+  }, [refreshVocabularyState]);
 
   const handleRenameSection = useCallback(async (id: string, newName: string) => {
     await renameSection(id, newName);
-    await refreshSectionsData();
-  }, [refreshSectionsData]);
+    await refreshVocabularyState();
+  }, [refreshVocabularyState]);
 
   const handleDeleteSection = useCallback(async (id: string): Promise<DeleteSectionResult> => {
     const deleteResult = await deleteSection(id);
     if (activeSectionId === id) {
       setActiveSectionId(ALL_WORDS_SECTION_ID);
     }
-    const res = await refreshSectionsData();
-    if (res && isNativeApp()) {
-      syncWordsWithNativeScheduler(res.pool).catch(() => {});
-      if (isRemindersActive() && res.pool.length === 0) {
+    const snap = await refreshVocabularyState();
+    if (snap && isNativeApp()) {
+      syncWordsWithNativeScheduler(snap.reminderPool).catch(() => {});
+      if (isRemindersActive() && snap.reminderPool.length === 0) {
         cancelAllNativeReminders().catch(() => {});
         persistRemindersActive(false);
         setRemindersActiveState(false);
-        setSecondsRemaining(null);
         setNextReminderTimestamp(null);
       }
     }
     return deleteResult;
-  }, [activeSectionId, refreshSectionsData]);
+  }, [activeSectionId, refreshVocabularyState]);
 
   const handleMergeSections = useCallback(async (sourceId: string, targetId: string, deleteSource: boolean): Promise<MergeSectionResult> => {
     const mergeResult = await mergeSections(sourceId, targetId, deleteSource);
     if (activeSectionId === sourceId || activeSectionId === targetId) {
       setActiveSectionId(targetId);
     }
-    const res = await refreshSectionsData();
-    if (res && isNativeApp()) {
-      syncWordsWithNativeScheduler(res.pool).catch(() => {});
-      if (isRemindersActive() && res.pool.length === 0) {
+    const snap = await refreshVocabularyState();
+    if (snap && isNativeApp()) {
+      syncWordsWithNativeScheduler(snap.reminderPool).catch(() => {});
+      if (isRemindersActive() && snap.reminderPool.length === 0) {
         cancelAllNativeReminders().catch(() => {});
         persistRemindersActive(false);
         setRemindersActiveState(false);
-        setSecondsRemaining(null);
         setNextReminderTimestamp(null);
       }
     }
     return mergeResult;
-  }, [activeSectionId, refreshSectionsData]);
+  }, [activeSectionId, refreshVocabularyState]);
 
   const handleUndoMerge = useCallback(async (mergeResult: MergeSectionResult) => {
     await undoMergeSections(mergeResult);
     setActiveSectionId(mergeResult.sourceSection.id);
-    const res = await refreshSectionsData();
-    if (res && isNativeApp()) {
-      syncWordsWithNativeScheduler(res.pool).catch(() => {});
-      if (isRemindersActive() && res.pool.length === 0) {
+    const snap = await refreshVocabularyState();
+    if (snap && isNativeApp()) {
+      syncWordsWithNativeScheduler(snap.reminderPool).catch(() => {});
+      if (isRemindersActive() && snap.reminderPool.length === 0) {
         cancelAllNativeReminders().catch(() => {});
         persistRemindersActive(false);
         setRemindersActiveState(false);
-        setSecondsRemaining(null);
         setNextReminderTimestamp(null);
       }
     }
-  }, [refreshSectionsData]);
+  }, [refreshVocabularyState]);
 
   const handleUndoDelete = useCallback(async (deleteResult: DeleteSectionResult) => {
     await undoDeleteSection(deleteResult);
     setActiveSectionId(deleteResult.deletedSection.id);
-    const res = await refreshSectionsData();
-    if (res && isNativeApp()) {
-      syncWordsWithNativeScheduler(res.pool).catch(() => {});
-      if (isRemindersActive() && res.pool.length === 0) {
+    const snap = await refreshVocabularyState();
+    if (snap && isNativeApp()) {
+      syncWordsWithNativeScheduler(snap.reminderPool).catch(() => {});
+      if (isRemindersActive() && snap.reminderPool.length === 0) {
         cancelAllNativeReminders().catch(() => {});
         persistRemindersActive(false);
         setRemindersActiveState(false);
-        setSecondsRemaining(null);
         setNextReminderTimestamp(null);
       }
     }
-  }, [refreshSectionsData]);
+  }, [refreshVocabularyState]);
 
   const handleAddWordsToSection = useCallback(async (wordIds: string[], sectionId: string) => {
     await addWordsToSection(wordIds, sectionId);
-    const res = await refreshSectionsData();
-    if (res && isNativeApp()) {
-      syncWordsWithNativeScheduler(res.pool).catch(() => {});
+    const snap = await refreshVocabularyState();
+    if (snap && isNativeApp()) {
+      syncWordsWithNativeScheduler(snap.reminderPool).catch(() => {});
     }
-  }, [refreshSectionsData]);
+  }, [refreshVocabularyState]);
 
   const handleRemoveWordsFromSection = useCallback(async (wordIds: string[], sectionId: string) => {
     await removeWordsFromSection(wordIds, sectionId);
-    const res = await refreshSectionsData();
-    if (res && isNativeApp()) {
-      syncWordsWithNativeScheduler(res.pool).catch(() => {});
-      if (isRemindersActive() && res.pool.length === 0) {
+    const snap = await refreshVocabularyState();
+    if (snap && isNativeApp()) {
+      syncWordsWithNativeScheduler(snap.reminderPool).catch(() => {});
+      if (isRemindersActive() && snap.reminderPool.length === 0) {
         cancelAllNativeReminders().catch(() => {});
         persistRemindersActive(false);
         setRemindersActiveState(false);
-        setSecondsRemaining(null);
         setNextReminderTimestamp(null);
       }
     }
-  }, [refreshSectionsData]);
+  }, [refreshVocabularyState]);
 
   const handleManageWordSections = useCallback(async (wordId: string, sectionIds: string[]) => {
     await setWordSections(wordId, sectionIds);
-    const res = await refreshSectionsData();
-    if (res && isNativeApp()) {
-      syncWordsWithNativeScheduler(res.pool).catch(() => {});
-      if (isRemindersActive() && res.pool.length === 0) {
+    const snap = await refreshVocabularyState();
+    if (snap && isNativeApp()) {
+      syncWordsWithNativeScheduler(snap.reminderPool).catch(() => {});
+      if (isRemindersActive() && snap.reminderPool.length === 0) {
         cancelAllNativeReminders().catch(() => {});
         persistRemindersActive(false);
         setRemindersActiveState(false);
-        setSecondsRemaining(null);
         setNextReminderTimestamp(null);
       }
     }
-  }, [refreshSectionsData]);
+  }, [refreshVocabularyState]);
 
   const handleUpdateReminderSections = useCallback(async (sectionIds: string[]) => {
-    const currentSecs = await getAllSections();
-    const sanitized = sanitizeReminderSectionIds(sectionIds, currentSecs);
-    setReminderSelectedSectionIds(sanitized);
-    setSelectedReminderSectionIds(sanitized);
-    const [pool, counts] = await Promise.all([
-      getReminderWordPool(sanitized),
-      getSectionWordCounts(),
-    ]);
-    setReminderPool(pool);
-    setSectionWordCounts(counts);
+    setReminderSelectedSectionIds(sectionIds);
+    const snap = await refreshVocabularyState(sectionIds);
+    if (!snap) return;
+    setReminderSelectedSectionIds(snap.selectedReminderSectionIds);
     if (isNativeApp()) {
-      await syncWordsWithNativeScheduler(pool);
-      if (isRemindersActive() && pool.length === 0) {
+      await syncWordsWithNativeScheduler(snap.reminderPool, { immediate: true });
+      if (isRemindersActive() && snap.reminderPool.length === 0) {
         await cancelAllNativeReminders();
         persistRemindersActive(false);
         setRemindersActiveState(false);
-        setSecondsRemaining(null);
         setNextReminderTimestamp(null);
       }
     }
-  }, []);
+  }, [refreshVocabularyState]);
 
   const handleToggleStrictMode = useCallback(async (enabled: boolean) => {
     setStrictMode(enabled);
@@ -533,54 +603,64 @@ export function App() {
   }, []);
 
   const handleAnswerSubmittedInPracticeAll = useCallback((isCorrect: boolean) => {
-    setPracticeAllSession((prev) => {
-      if (!prev) return null;
-      const currentWord = prev.words[prev.currentIndex];
-      const filtered = prev.answers.filter((a) => a.wordId !== currentWord.id);
+    setQuizModalState((prev) => {
+      if (!prev || !prev.practiceAll) return prev;
+      const pa = prev.practiceAll;
+      const currentWord = pa.words[pa.currentIndex];
+      const filtered = pa.answers.filter((a) => a.wordId !== currentWord.id);
       return {
         ...prev,
-        answers: [...filtered, { wordId: currentWord.id, correct: isCorrect }],
+        practiceAll: {
+          ...pa,
+          answers: [...filtered, { wordId: currentWord.id, correct: isCorrect }],
+        },
       };
     });
   }, []);
 
   const handleNextWordInPracticeAll = useCallback(() => {
-    setPracticeAllSession((prev) => {
-      if (!prev) return null;
-      const nextIndex = prev.currentIndex + 1;
-      if (nextIndex < prev.words.length) {
-        const nextWord = prev.words[nextIndex];
+    setQuizModalState((prev) => {
+      if (!prev || !prev.practiceAll) return prev;
+      const pa = prev.practiceAll;
+      const nextIndex = pa.currentIndex + 1;
+      if (nextIndex < pa.words.length) {
+        const nextWord = pa.words[nextIndex];
         const freshSession = generateFreshQuizSession(nextWord, wordsRef.current);
-        setActiveQuizSession(freshSession);
         return {
-          ...prev,
-          currentIndex: nextIndex,
-        };
-      } else {
-        return {
-          ...prev,
-          isCompleted: true,
+          quiz: freshSession,
+          practiceAll: {
+            ...pa,
+            currentIndex: nextIndex,
+          },
         };
       }
+      return {
+        ...prev,
+        practiceAll: {
+          ...pa,
+          isCompleted: true,
+        },
+      };
     });
   }, []);
 
   const handlePracticeAgainAll = useCallback(() => {
     if (wordsRef.current.length === 0) return;
     const shuffled = shuffleArray(wordsRef.current);
-    setPracticeAllSession({
-      words: shuffled,
-      currentIndex: 0,
-      answers: [],
-      isCompleted: false,
-    });
     const firstQuiz = generateFreshQuizSession(shuffled[0], wordsRef.current);
-    setActiveQuizSession(firstQuiz);
+    setQuizModalState({
+      quiz: firstQuiz,
+      practiceAll: {
+        words: shuffled,
+        currentIndex: 0,
+        answers: [],
+        isCompleted: false,
+      },
+    });
   }, []);
 
   const handleCloseQuiz = useCallback(() => {
-    setActiveQuizSession(null);
-    setPracticeAllSession(null);
+    setQuizModalState(null);
   }, []);
 
   // ─── Flashcard Handlers ───
@@ -617,34 +697,6 @@ export function App() {
     setActiveFlashcard(null);
   }, [activeFlashcard, refreshPendingQueue]);
 
-  // ─── Story Cooldown Timer Ticker (Updates every second) ───
-  useEffect(() => {
-    if (storyCooldownSeconds <= 0) return;
-
-    const intervalId = setInterval(() => {
-      setStoryCooldownSeconds((prev) => {
-        if (prev <= 1) {
-          clearInterval(intervalId);
-          return 0;
-        }
-        return prev - 1;
-      });
-    }, 1000);
-
-    return () => clearInterval(intervalId);
-  }, [storyCooldownSeconds]);
-
-  // Check backend cooldown on load
-  useEffect(() => {
-    checkStoryCooldown()
-      .then((serverCooldown) => {
-        if (serverCooldown > 0) {
-          setStoryCooldownSeconds((cur) => Math.max(cur, serverCooldown));
-        }
-      })
-      .catch(() => {});
-  }, []);
-
   // ─── Story Generator Handlers ───
   const handleCreateStory = useCallback(async () => {
     if (wordsRef.current.length < 2) {
@@ -652,8 +704,9 @@ export function App() {
       return;
     }
 
-    if (storyCooldownSeconds > 0) {
-      alert(`Story cooldown active. Please wait ${storyCooldownSeconds} seconds.`);
+    const activeCooldown = getStoryCooldownSeconds();
+    if (activeCooldown > 0) {
+      alert(`Story cooldown active. Please wait ${activeCooldown} seconds.`);
       return;
     }
 
@@ -677,19 +730,15 @@ export function App() {
       setStoryProgressPercent(100);
       setStoryProgressStatus('Story ready!');
 
-      // Set 5-minute cooldown (300 seconds) in state and localStorage
-      const now = Date.now();
-      try {
-        localStorage.setItem('voco_story_last_completed_timestamp', now.toString());
-      } catch {}
-      setStoryCooldownSeconds(300);
+      // Set 5-minute cooldown (300 seconds) in leaf store + localStorage
+      startStoryCooldown(300);
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Failed to generate story. Please try again.';
       setStoryError(msg);
     } finally {
       setIsGeneratingStory(false);
     }
-  }, [storyCooldownSeconds]);
+  }, []);
 
   const handleCloseStory = useCallback(() => {
     setStoryResult(null);
@@ -708,7 +757,7 @@ export function App() {
         return;
       }
     }
-    setActiveQuizSession(null);
+    setQuizModalState(null);
   }, [openQuizForWord, refreshPendingQueue]);
 
   // Check URL params for ?quiz=<id> (from notifications) — opens flashcard
@@ -726,75 +775,144 @@ export function App() {
     }
   }, [openFlashcardForWord, refreshPendingQueue]);
 
-  // ─── Initialization ───
+  // ─── Initialization (Single IDB Snapshot + Post-Paint Idle Deferral) ───
   useEffect(() => {
+    let cancelIdleWork: (() => void) | null = null;
+    let isDisposed = false;
+
     const initializeStorage = async () => {
-      // 1. Request persistent storage from browser
-      const persistentGranted = await requestPersistentStorage();
-      setIsPersistent(persistentGranted);
-
-      // 2. Migrate legacy data if present
-      try {
-        await migrateFromLocalStorageIfPresent();
-      } catch (err) {
-        console.warn('LocalStorage migration note:', err);
-      }
-
-      // 3. Seed starter word if empty
-      await seedInitialWordIfEmpty();
-
-      // 4. Initialize native notification channel and sync state if running as Android APK
-      if (isNativeApp()) {
-        await ensureNotificationChannel();
+      // 1. Only run legacy localStorage migration if legacy keys actually exist
+      const hasLegacyKeys =
+        typeof localStorage !== 'undefined' &&
+        LEGACY_LOCAL_STORAGE_KEYS.some((k) => localStorage.getItem(k) !== null);
+      if (hasLegacyKeys) {
         try {
-          const nativeStatus = await getNativeReminderStatus();
-          if (nativeStatus) {
-            if (nativeStatus.active) {
-              persistRemindersActive(true);
-              setRemindersActiveState(true);
-              if (nativeStatus.intervalMinutes) {
-                setReminderInterval(nativeStatus.intervalMinutes);
-                setSavedReminderInterval(nativeStatus.intervalMinutes);
-              }
-              if (nativeStatus.nextTrigger && nativeStatus.nextTrigger > Date.now()) {
-                setNextReminderTimestamp(nativeStatus.nextTrigger);
-              }
-            } else {
-              persistRemindersActive(false);
-              setRemindersActiveState(false);
-              setNextReminderTimestamp(null);
-            }
-          }
-        } catch (e) {
-          console.warn('[Voco] Native status check note:', e);
+          await migrateFromLocalStorageIfPresent();
+        } catch (err) {
+          console.warn('LocalStorage migration note:', err);
         }
       }
 
-      // 5. Load words from IndexedDB
-      const loaded = await refreshWords();
+      // 2. Single Promise.all snapshot reading words, sections, and memberships once
+      let snap = await getVocabularySnapshot();
+      if (snap.needsStarterSeed) {
+        try {
+          await seedInitialWordIfEmpty();
+          snap = await getVocabularySnapshot();
+        } catch (err) {
+          console.warn('Starter word seed note:', err);
+        }
+      }
+
+      if (isDisposed) return;
+
+      lastDataRefreshAtRef.current = Date.now();
+      initializedRef.current = true;
+      applyVocabularySnapshot(snap);
       setStorageStatus({
         state: 'saved',
-        message: `${loaded.length} word${loaded.length === 1 ? '' : 's'} stored locally`,
+        message: `${snap.words.length} word${snap.words.length === 1 ? '' : 's'} stored locally`,
         lastSavedAt: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
       });
 
-      // Keep native word bank synced strictly with the active reminder section pool (not always All Words)
-      if (isNativeApp()) {
-        const activePool = await getReminderWordPool();
-        syncWordsWithNativeScheduler(activePool).catch(() => {});
-      }
+      // Check URL query param / native launch intent without stalling first render
+      void checkUrlForQuiz();
+      checkLaunchIntent().then((launch) => {
+        if (!isDisposed && launch?.openMorningNote) {
+          setShowMorningNote(true);
+        }
+      });
 
-      // 6. Check if quiz was requested via URL query param
-      checkUrlForQuiz();
+      // 3. Defer non-critical background checks, native sync, and idle screen preloading until after first paint
+      cancelIdleWork = scheduleAfterFirstPaint(() => {
+        if (isDisposed) return;
+
+        preloadPracticeScreens();
+
+        checkBackendStatus((status) => {
+          if (status.state === 'checking') return;
+          if (!isDisposed) {
+            setBackendStatus((prev) =>
+              prev &&
+              prev.state === status.state &&
+              prev.reachable === status.reachable &&
+              prev.configured === status.configured
+                ? prev
+                : status
+            );
+          }
+        });
+        checkStoryCooldown()
+          .then((serverCooldown) => {
+            if (!isDisposed && serverCooldown > 0) {
+              syncServerStoryCooldown(serverCooldown);
+            }
+          })
+          .catch(() => {});
+
+        requestPersistentStorage()
+          .then((persistentGranted) => {
+            if (!isDisposed && persistentGranted) {
+              setIsPersistent((prev) => (prev === persistentGranted ? prev : persistentGranted));
+            }
+          })
+          .catch(() => {});
+
+        checkNotificationPermissionAsync()
+          .then((perm) => {
+            if (!isDisposed) {
+              setPermission((prev) => (prev === perm ? prev : perm));
+            }
+          })
+          .catch(() => {});
+
+        if (isNativeApp()) {
+          void (async () => {
+            await ensureNotificationChannel();
+            try {
+              const [nativeStatus, nativeStrict] = await Promise.all([
+                getNativeReminderStatus(),
+                syncStrictModeFromNative(),
+              ]);
+              if (isDisposed) return;
+
+              if (typeof nativeStrict === 'boolean' && nativeStrict !== strictModeRef.current) {
+                setStrictMode(nativeStrict);
+              }
+
+              if (nativeStatus) {
+                if (nativeStatus.active) {
+                  persistRemindersActive(true);
+                  if (!remindersActiveRef.current) {
+                    setRemindersActiveState(true);
+                  }
+                  if (nativeStatus.intervalMinutes && nativeStatus.intervalMinutes !== reminderIntervalRef.current) {
+                    setReminderInterval(nativeStatus.intervalMinutes);
+                    setSavedReminderInterval(nativeStatus.intervalMinutes);
+                  }
+                  if (nativeStatus.nextTrigger && nativeStatus.nextTrigger > Date.now()) {
+                    setNextReminderTimestamp(nativeStatus.nextTrigger);
+                  }
+                } else {
+                  persistRemindersActive(false);
+                  if (remindersActiveRef.current) {
+                    setRemindersActiveState(false);
+                  }
+                  setNextReminderTimestamp(null);
+                }
+              }
+            } catch (e) {
+              console.warn('[Voco] Native status check note:', e);
+            }
+
+            // Skip if reminder pool matches last synced signature
+            syncWordsWithNativeScheduler(snap.reminderPool).catch(() => {});
+          })();
+        }
+      });
     };
 
     initializeStorage();
-
-    // Check backend status with progressive cold-start feedback
-    checkBackendStatus(setBackendStatus);
-
-    // Check notification permission on mount
-    checkNotificationPermissionAsync().then(setPermission);
 
     // Setup native notification click listener — opens Flashcard, not direct quiz
     setupNotificationListeners(async (wordId) => {
@@ -809,13 +927,6 @@ export function App() {
     // Setup native Morning Note listener (when app is already running / backgrounded)
     setupMorningNoteListener(() => {
       setShowMorningNote(true);
-    });
-
-    // Check launch intent on cold start (when app was launched fresh from Morning Note notification)
-    checkLaunchIntent().then((launch) => {
-      if (launch?.openMorningNote) {
-        setShowMorningNote(true);
-      }
     });
 
     // Online/offline listeners
@@ -850,42 +961,78 @@ export function App() {
     };
     window.addEventListener('open-vocabulary-quiz', handleOpenQuizEvent);
 
-    // Keep notification queue & words fresh when resuming or when another tab edits/deletes
-    const handleQueueSync = () => {
+    // Throttled resume sync (10s cooldown) + flush pending native word sync when backgrounding
+    const maybeResumeRefresh = (forceExternal = false) => {
       refreshPendingQueue();
+      if (!initializedRef.current) return;
+      if (!forceExternal && document.visibilityState !== 'visible') return;
+      const now = Date.now();
+      if (!forceExternal && now - lastDataRefreshAtRef.current < RESUME_SYNC_COOLDOWN_MS) {
+        return;
+      }
+      void refreshVocabularyState();
+    };
+
+    const handleVisibilityChange = () => {
+      if (document.visibilityState === 'hidden') {
+        void flushNativeWordSync();
+        return;
+      }
       if (document.visibilityState === 'visible') {
-        refreshWords();
-        refreshSectionsData();
+        maybeResumeRefresh(false);
       }
     };
+
     const handleFocusSync = () => {
-      refreshWords();
-      refreshSectionsData();
+      if (document.visibilityState === 'visible') {
+        maybeResumeRefresh(false);
+      }
     };
+
+    const handleStorageSync = (e: StorageEvent) => {
+      refreshPendingQueue();
+      if (!e.key || e.key === 'voco_reminder_section_ids') {
+        maybeResumeRefresh(true);
+      }
+    };
+
+    const handlePageHide = () => {
+      void flushNativeWordSync();
+    };
+
     let syncChannel: BroadcastChannel | null = null;
     try {
       if (typeof BroadcastChannel !== 'undefined') {
         syncChannel = new BroadcastChannel('voco_vocab_sync');
         syncChannel.onmessage = () => {
-          refreshWords();
-          refreshSectionsData();
+          maybeResumeRefresh(true);
         };
       }
     } catch {}
-    document.addEventListener('visibilitychange', handleQueueSync);
-    window.addEventListener('storage', handleQueueSync);
+    document.addEventListener('visibilitychange', handleVisibilityChange);
+    window.addEventListener('storage', handleStorageSync);
     window.addEventListener('focus', handleFocusSync);
+    window.addEventListener('pagehide', handlePageHide);
 
     return () => {
+      isDisposed = true;
+      cancelIdleWork?.();
       window.removeEventListener('online', handleOnline);
       window.removeEventListener('offline', handleOffline);
       window.removeEventListener('open-vocabulary-quiz', handleOpenQuizEvent);
-      document.removeEventListener('visibilitychange', handleQueueSync);
-      window.removeEventListener('storage', handleQueueSync);
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
+      window.removeEventListener('storage', handleStorageSync);
       window.removeEventListener('focus', handleFocusSync);
+      window.removeEventListener('pagehide', handlePageHide);
       if (syncChannel) syncChannel.close();
     };
-  }, [refreshWords, refreshSectionsData, checkUrlForQuiz, openFlashcardForWord, openQuizForWord]);
+  }, [
+    applyVocabularySnapshot,
+    refreshVocabularyState,
+    refreshPendingQueue,
+    checkUrlForQuiz,
+    openFlashcardForWord,
+  ]);
 
   // Keep open Flashcard Practice session synchronized with edits/deletes across tabs
   useEffect(() => {
@@ -919,10 +1066,9 @@ export function App() {
     };
   }, []);
 
-  // ─── Reminder Timer (Runs continuously across all tabs) ───
+  // ─── Background Web Reminder Dispatcher (No 1Hz App React state updates) ───
   useEffect(() => {
     if (!remindersActive) {
-      setSecondsRemaining(null);
       return;
     }
 
@@ -935,31 +1081,32 @@ export function App() {
       setNextReminderTimestamp(target);
     }
 
-    setSecondsRemaining(Math.max(0, Math.ceil((target - now) / 1000)));
+    // Native Android runs reminders via AlarmManager; web fallback schedules a non-polling timeout
+    if (isNativeApp()) {
+      return;
+    }
 
-    const ticker = setInterval(() => {
-      const currentNow = Date.now();
-      const currentTarget = getNextReminderTimestamp() || (currentNow + intervalMs);
-      const diffMs = currentTarget - currentNow;
-      const secs = Math.max(0, Math.ceil(diffMs / 1000));
-      setSecondsRemaining(secs);
-
-      if (diffMs <= 0) {
-        const newTarget = Date.now() + intervalMs;
-        setNextReminderTimestamp(newTarget);
-        setSecondsRemaining(reminderInterval * 60);
-
-        if (!isNativeApp()) {
-          const currentWords = wordsRef.current;
-          const nextWord = pickNextReminderWord(currentWords);
+    let timerId: ReturnType<typeof setTimeout> | null = null;
+    const scheduleNextWebCheck = () => {
+      const currentTarget = getNextReminderTimestamp() || (Date.now() + intervalMs);
+      const waitMs = Math.max(500, currentTarget - Date.now());
+      timerId = setTimeout(() => {
+        const latestTarget = getNextReminderTimestamp() || 0;
+        if (Date.now() >= latestTarget) {
+          setNextReminderTimestamp(Date.now() + intervalMs);
+          const nextWord = pickNextReminderWord(wordsRef.current);
           if (nextWord) {
             dispatchWordNotification(nextWord, (w) => openQuizForWord(w));
           }
         }
-      }
-    }, 1000);
+        scheduleNextWebCheck();
+      }, waitMs);
+    };
 
-    return () => clearInterval(ticker);
+    scheduleNextWebCheck();
+    return () => {
+      if (timerId) clearTimeout(timerId);
+    };
   }, [remindersActive, reminderInterval, openQuizForWord]);
 
   // ─── Actions & Handlers ───
@@ -979,7 +1126,6 @@ export function App() {
     if (remindersActive) {
       const newTarget = Date.now() + clamped * 60 * 1000;
       setNextReminderTimestamp(newTarget);
-      setSecondsRemaining(clamped * 60);
 
       if (isNativeApp()) {
         const activePool = reminderPool.length > 0 ? reminderPool : wordsRef.current;
@@ -1016,11 +1162,11 @@ export function App() {
       for (const secId of sectionIdsToAttach) {
         await addWordsToSection([saved.id], secId);
       }
-      const updatedList = await refreshWords();
-      const res = await refreshSectionsData();
+      const snap = await refreshVocabularyState();
+      const updatedList = snap?.words ?? wordsRef.current;
 
       if (isNativeApp()) {
-        const poolToSync = res?.pool ?? updatedList;
+        const poolToSync = snap?.reminderPool ?? updatedList;
         if (poolToSync.length > 0) {
           syncWordsWithNativeScheduler(poolToSync).catch(() => {});
         }
@@ -1084,11 +1230,11 @@ export function App() {
       for (const secId of sectionIdsToAttach) {
         await addWordsToSection([saved.id], secId);
       }
-      const updatedList = await refreshWords();
-      const res = await refreshSectionsData();
+      const snap = await refreshVocabularyState();
+      const updatedList = snap?.words ?? wordsRef.current;
 
       if (isNativeApp()) {
-        const poolToSync = res?.pool ?? updatedList;
+        const poolToSync = snap?.reminderPool ?? updatedList;
         if (poolToSync.length > 0) {
           syncWordsWithNativeScheduler(poolToSync).catch(() => {});
         }
@@ -1142,10 +1288,9 @@ export function App() {
       };
 
       await updateWord(updatedWord);
-      await refreshWords();
-      const res = await refreshSectionsData();
-      if (isNativeApp() && res && res.pool.length > 0) {
-        syncWordsWithNativeScheduler(res.pool).catch(() => {});
+      const snap = await refreshVocabularyState();
+      if (isNativeApp() && snap && snap.reminderPool.length > 0) {
+        syncWordsWithNativeScheduler(snap.reminderPool).catch(() => {});
       }
     } catch (err) {
       if (isNetworkOrOfflineError(err)) {
@@ -1172,11 +1317,10 @@ export function App() {
   const handleUpdateWord = async (updated: VocabularyWord) => {
     try {
       await updateWord(updated);
-      await refreshWords();
-      const res = await refreshSectionsData();
+      const snap = await refreshVocabularyState();
       notifyVocabSync();
-      if (isNativeApp() && res && res.pool.length > 0) {
-        syncWordsWithNativeScheduler(res.pool).catch(() => {});
+      if (isNativeApp() && snap && snap.reminderPool.length > 0) {
+        syncWordsWithNativeScheduler(snap.reminderPool).catch(() => {});
       }
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Update failed';
@@ -1187,8 +1331,8 @@ export function App() {
   const handleDeleteWord = async (id: string, wordSpelling: string) => {
     try {
       await deleteWord(id);
-      const remainingWords = await refreshWords();
-      const res = await refreshSectionsData();
+      const snap = await refreshVocabularyState();
+      const remainingWords = snap?.words ?? [];
       notifyVocabSync();
 
       setStorageStatus({
@@ -1198,19 +1342,18 @@ export function App() {
       });
 
       if (isNativeApp()) {
-        const activePool = res?.pool ?? remainingWords;
+        const activePool = snap?.reminderPool ?? remainingWords;
         syncWordsWithNativeScheduler(activePool).catch(() => {});
         if (isRemindersActive() && activePool.length === 0) {
           cancelAllNativeReminders().catch(() => {});
           persistRemindersActive(false);
           setRemindersActiveState(false);
-          setSecondsRemaining(null);
           setNextReminderTimestamp(null);
         }
       }
 
-      if (activeQuizSession?.wordId === id) {
-        setActiveQuizSession(null);
+      if (quizModalState?.quiz.wordId === id) {
+        setQuizModalState(null);
       }
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Delete failed';
@@ -1221,8 +1364,8 @@ export function App() {
   const handleDeleteBatch = async (ids: string[]) => {
     try {
       await deleteWords(ids);
-      const remainingWords = await refreshWords();
-      const res = await refreshSectionsData();
+      const snap = await refreshVocabularyState();
+      const remainingWords = snap?.words ?? [];
       notifyVocabSync();
 
       setStorageStatus({
@@ -1232,19 +1375,18 @@ export function App() {
       });
 
       if (isNativeApp()) {
-        const activePool = res?.pool ?? remainingWords;
+        const activePool = snap?.reminderPool ?? remainingWords;
         syncWordsWithNativeScheduler(activePool).catch(() => {});
         if (isRemindersActive() && activePool.length === 0) {
           cancelAllNativeReminders().catch(() => {});
           persistRemindersActive(false);
           setRemindersActiveState(false);
-          setSecondsRemaining(null);
           setNextReminderTimestamp(null);
         }
       }
 
-      if (activeQuizSession && ids.includes(activeQuizSession.wordId)) {
-        setActiveQuizSession(null);
+      if (quizModalState && ids.includes(quizModalState.quiz.wordId)) {
+        setQuizModalState(null);
       }
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Delete failed';
@@ -1297,8 +1439,6 @@ export function App() {
 
       const target = getNextReminderTimestamp() || (Date.now() + reminderInterval * 60 * 1000);
       setNextReminderTimestamp(target);
-      const remainingSecs = Math.max(0, Math.ceil((target - Date.now()) / 1000));
-      setSecondsRemaining(remainingSecs > 0 ? remainingSecs : reminderInterval * 60);
       return true;
     }
 
@@ -1328,17 +1468,10 @@ export function App() {
     isStartingRemindersRef.current = true;
     try {
       const currentMode = reminderSheetMode;
-      const currentSecs = await getAllSections();
-      const sanitized = sanitizeReminderSectionIds(chosenSectionIds, currentSecs);
-      setReminderSelectedSectionIds(sanitized);
-      setSelectedReminderSectionIds(sanitized);
-
-      const [pool, counts] = await Promise.all([
-        getReminderWordPool(sanitized),
-        getSectionWordCounts(),
-      ]);
-      setReminderPool(pool);
-      setSectionWordCounts(counts);
+      setReminderSelectedSectionIds(chosenSectionIds);
+      const snap = await refreshVocabularyState(chosenSectionIds);
+      if (!snap) return;
+      const pool = snap.reminderPool;
 
       if (pool.length === 0) {
         alert('Select at least one section with words first.');
@@ -1346,7 +1479,7 @@ export function App() {
       }
 
       if (isNativeApp()) {
-        await syncWordsWithNativeScheduler(pool);
+        await syncWordsWithNativeScheduler(pool, { immediate: true });
       }
 
       if (currentMode === 'start') {
@@ -1360,7 +1493,6 @@ export function App() {
   const handleStopReminders = async () => {
     persistRemindersActive(false);
     setRemindersActiveState(false);
-    setSecondsRemaining(null);
     setNextReminderTimestamp(null);
 
     if (isNativeApp()) {
@@ -1437,11 +1569,16 @@ export function App() {
   // Keep active tab index in a ref for touch handlers (avoids stale closures)
   const activeTabIndexRef = useRef<number>(TABS.indexOf('add'));
   const slideViewportRef = useRef<HTMLDivElement>(null);
+  const isProgrammaticAnimatingRef = useRef<boolean>(false);
+  const animCleanupTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const animTransitionHandlerRef = useRef<((e: TransitionEvent) => void) | null>(null);
 
-  // Sync ref when state changes (e.g., bottom nav tap)
+  // Sync ref when state changes (snap only if changed externally without navigateToTab)
   useEffect(() => {
     activeTabIndexRef.current = TABS.indexOf(activeTab);
-    // Snap to position immediately (no animation) when tab changes via bottom nav / external
+    if (isProgrammaticAnimatingRef.current) {
+      return;
+    }
     const vp = slideViewportRef.current;
     if (!vp) return;
     vp.classList.remove('is-animating');
@@ -1468,17 +1605,48 @@ export function App() {
     const clamped = Math.max(0, Math.min(TABS.length - 1, index));
     const vp = slideViewportRef.current;
     if (vp) {
-      if (animate) {
+      if (animCleanupTimerRef.current) {
+        clearTimeout(animCleanupTimerRef.current);
+        animCleanupTimerRef.current = null;
+      }
+      if (animTransitionHandlerRef.current) {
+        vp.removeEventListener('transitionend', animTransitionHandlerRef.current);
+        animTransitionHandlerRef.current = null;
+      }
+
+      const targetTransform = `translateX(-${clamped * (100 / 3)}%)`;
+      const needsMove = vp.style.transform !== targetTransform;
+
+      if (animate && needsMove) {
+        isProgrammaticAnimatingRef.current = true;
         vp.classList.add('is-animating');
-        const onEnd = () => {
+
+        const finishAnim = () => {
+          isProgrammaticAnimatingRef.current = false;
           vp.classList.remove('is-animating');
-          vp.removeEventListener('transitionend', onEnd);
+          if (animCleanupTimerRef.current) {
+            clearTimeout(animCleanupTimerRef.current);
+            animCleanupTimerRef.current = null;
+          }
+          if (animTransitionHandlerRef.current) {
+            vp.removeEventListener('transitionend', animTransitionHandlerRef.current);
+            animTransitionHandlerRef.current = null;
+          }
         };
+
+        const onEnd = (e: TransitionEvent) => {
+          if (e.target === vp && e.propertyName === 'transform') {
+            finishAnim();
+          }
+        };
+        animTransitionHandlerRef.current = onEnd;
         vp.addEventListener('transitionend', onEnd);
+        animCleanupTimerRef.current = setTimeout(finishAnim, 300);
       } else {
+        isProgrammaticAnimatingRef.current = false;
         vp.classList.remove('is-animating');
       }
-      vp.style.transform = `translateX(-${clamped * (100 / 3)}%)`;
+      vp.style.transform = targetTransform;
     }
     activeTabIndexRef.current = clamped;
     setActiveTab(TABS[clamped]);
@@ -1578,6 +1746,11 @@ export function App() {
     }
   }, [navigateToTab]);
 
+  const dailyScheduleForMorningNote = useMemo(
+    () => (showMorningNote ? getDailyScheduleConfig() : null),
+    [showMorningNote]
+  );
+
   return (
     <div className="h-full h-[100dvh] bg-voco-page flex flex-col font-sans text-voco-primary safe-left safe-right transition-colors duration-300 overflow-hidden w-full relative">
       <Header
@@ -1643,7 +1816,6 @@ export function App() {
                 selectedSectionsSummary={formatReminderSectionsSummary(selectedReminderSectionIds, sections)}
                 intervalMinutes={reminderInterval}
                 onChangeInterval={handleChangeInterval}
-                secondsRemaining={secondsRemaining}
               />
             </div>
           </div>
@@ -1656,7 +1828,6 @@ export function App() {
                 onOpenQuiz={(word) => openQuizForWord(word)}
                 onPracticeAll={handleStartPracticeAll}
                 onCreateStory={handleCreateStory}
-                storyCooldownSeconds={storyCooldownSeconds}
                 onDeleteWord={handleDeleteWord}
                 onDeleteBatch={handleDeleteBatch}
                 onUpdateWord={handleUpdateWord}
@@ -1689,6 +1860,7 @@ export function App() {
           <div className="slide-panel">
             <div className="max-w-2xl w-full mx-auto px-4 sm:px-6 pt-3 sm:pt-4 pb-24 sm:pb-28">
               <SettingsTab
+                isActiveTab={activeTab === 'settings'}
                 totalWords={words.length}
                 onRefreshWords={handleBulkWordsCommitted}
                 onStatusChange={handleBackupStatusChange}
@@ -1727,118 +1899,127 @@ export function App() {
         </div>
       </div>
 
-      {/* Quiz Modal Overlay */}
-      {activeQuizSession && (
-        <QuizScreen
-          quiz={activeQuizSession}
-          onClose={handleCloseQuiz}
-          onTryAgain={() => handleTryAgainQuiz(activeQuizSession.wordId)}
-          practiceAll={
-            practiceAllSession
-              ? {
-                  currentIndex: practiceAllSession.currentIndex,
-                  totalWords: practiceAllSession.words.length,
-                  onNextWord: handleNextWordInPracticeAll,
-                  onAnswerSubmitted: handleAnswerSubmittedInPracticeAll,
-                  isCompleted: practiceAllSession.isCompleted,
-                  results: {
-                    correctCount: practiceAllSession.answers.filter((a) => a.correct).length,
-                    incorrectCount:
-                      practiceAllSession.answers.length -
-                      practiceAllSession.answers.filter((a) => a.correct).length,
-                    total: practiceAllSession.words.length,
-                    score:
-                      practiceAllSession.words.length > 0
-                        ? Math.round(
-                            (practiceAllSession.answers.filter((a) => a.correct).length /
-                              practiceAllSession.words.length) *
-                              100
-                          )
-                        : 0,
-                  },
-                  onPracticeAgain: handlePracticeAgainAll,
-                }
-              : undefined
-          }
-          notificationQueue={
-            !practiceAllSession && pendingNotificationQueue.length > 0
-              ? {
-                  remainingCount: pendingNotificationQueue.length,
-                  onNext: handleNextPendingNotification,
-                }
-              : undefined
-          }
-        />
+      {/* Quiz Modal Overlay (Lazy + Preloaded on Idle) */}
+      {quizModalState && (
+        <Suspense fallback={<LazyOverlayFallback />}>
+          <QuizScreen
+            quiz={quizModalState.quiz}
+            onClose={handleCloseQuiz}
+            onTryAgain={() => handleTryAgainQuiz(quizModalState.quiz.wordId)}
+            practiceAll={
+              quizModalState.practiceAll
+                ? (() => {
+                    const pa = quizModalState.practiceAll;
+                    const correctCount = pa.answers.filter((a) => a.correct).length;
+                    return {
+                      currentIndex: pa.currentIndex,
+                      totalWords: pa.words.length,
+                      onNextWord: handleNextWordInPracticeAll,
+                      onAnswerSubmitted: handleAnswerSubmittedInPracticeAll,
+                      isCompleted: pa.isCompleted,
+                      results: {
+                        correctCount,
+                        incorrectCount: pa.answers.length - correctCount,
+                        total: pa.words.length,
+                        score:
+                          pa.words.length > 0
+                            ? Math.round((correctCount / pa.words.length) * 100)
+                            : 0,
+                      },
+                      onPracticeAgain: handlePracticeAgainAll,
+                    };
+                  })()
+                : undefined
+            }
+            notificationQueue={
+              !quizModalState.practiceAll && pendingNotificationQueue.length > 0
+                ? {
+                    remainingCount: pendingNotificationQueue.length,
+                    onNext: handleNextPendingNotification,
+                  }
+                : undefined
+            }
+          />
+        </Suspense>
       )}
 
-      {/* Flashcard Notification Overlay */}
+      {/* Flashcard Notification Overlay (Lazy + Preloaded on Idle) */}
       {activeFlashcard && (
-        <FlashcardScreen
-          word={activeFlashcard}
-          allSavedWords={words}
-          remainingCount={pendingNotificationQueue.filter((item) => item.wordId !== activeFlashcard.id).length}
-          onRemember={handleFlashcardRemember}
-          onNext={handleFlashcardNext}
-          onClose={handleFlashcardClose}
-        />
+        <Suspense fallback={<LazyOverlayFallback />}>
+          <FlashcardScreen
+            word={activeFlashcard}
+            allSavedWords={words}
+            remainingCount={pendingNotificationQueue.filter((item) => item.wordId !== activeFlashcard.id).length}
+            onRemember={handleFlashcardRemember}
+            onNext={handleFlashcardNext}
+            onClose={handleFlashcardClose}
+          />
+        </Suspense>
       )}
 
-      {/* AI Story Modal */}
+      {/* AI Story Modal (Lazy) */}
       {(isGeneratingStory || storyResult !== null || storyError !== null) && (
-        <StoryModal
-          story={storyResult}
-          isGenerating={isGeneratingStory}
-          progressPercent={storyProgressPercent}
-          progressStatus={storyProgressStatus}
-          error={storyError}
-          cooldownSeconds={storyCooldownSeconds}
-          totalSavedWords={words.length}
-          onRegenerate={handleCreateStory}
-          onClose={handleCloseStory}
+        <Suspense fallback={<LazyOverlayFallback />}>
+          <StoryModal
+            story={storyResult}
+            isGenerating={isGeneratingStory}
+            progressPercent={storyProgressPercent}
+            progressStatus={storyProgressStatus}
+            error={storyError}
+            totalSavedWords={words.length}
+            onRegenerate={handleCreateStory}
+            onClose={handleCloseStory}
+          />
+        </Suspense>
+      )}
+
+      {/* Practice Mode Picker Sheet (Mounted only when open to avoid idle init commits) */}
+      {practicePickerContext && (
+        <PracticeModePickerSheet
+          isOpen={true}
+          sectionName={practicePickerContext.sectionName}
+          wordCount={practicePickerContext.words.length}
+          onClose={() => setPracticePickerContext(null)}
+          onStart={handleConfirmPracticeMode}
         />
       )}
 
-      {/* Practice Mode Picker Sheet (Quiz vs Flashcards) */}
-      <PracticeModePickerSheet
-        isOpen={practicePickerContext !== null}
-        sectionName={practicePickerContext?.sectionName || 'All Words'}
-        wordCount={practicePickerContext?.words.length || 0}
-        onClose={() => setPracticePickerContext(null)}
-        onStart={handleConfirmPracticeMode}
-      />
-
-      {/* Interactive Flashcard Practice Session */}
+      {/* Interactive Flashcard Practice Session (Lazy + Preloaded on Idle) */}
       {flashcardPracticeSession && (
-        <PracticeFlashcardScreen
-          sectionName={flashcardPracticeSession.sectionName}
-          sourceWords={flashcardPracticeSession.sourceWords}
-          initialQueue={flashcardPracticeSession.initialQueue}
-          shuffleWords={flashcardPracticeSession.shuffle}
-          onClose={() => setFlashcardPracticeSession(null)}
-          onSwitchToQuiz={handleSwitchFlashcardsToQuiz}
-        />
+        <Suspense fallback={<LazyOverlayFallback />}>
+          <PracticeFlashcardScreen
+            sectionName={flashcardPracticeSession.sectionName}
+            sourceWords={flashcardPracticeSession.sourceWords}
+            initialQueue={flashcardPracticeSession.initialQueue}
+            shuffleWords={flashcardPracticeSession.shuffle}
+            onClose={() => setFlashcardPracticeSession(null)}
+            onSwitchToQuiz={handleSwitchFlashcardsToQuiz}
+          />
+        </Suspense>
       )}
 
-      {/* Morning Note Screen (from Daily Schedule Start Notification) */}
-      {showMorningNote && (
-        <MorningNoteScreen
-          title={getDailyScheduleConfig().morningNoteTitle}
-          text={getDailyScheduleConfig().morningNoteText}
-          totalWords={words.length}
-          endTime={getDailyScheduleConfig().endTime}
-          intervalMinutes={reminderInterval}
-          shuffleImages={Boolean(getDailyScheduleConfig().morningNoteShuffleImages)}
-          onOpened={() => {
-            markMorningNoteRead();
-          }}
-          onClose={() => setShowMorningNote(false)}
-          onGoToSettings={() => {
-            setShowMorningNote(false);
-            navigateToTab(TABS.indexOf('settings'));
-            window.history.pushState({ vocoSubPage: 'schedule' }, '');
-            window.dispatchEvent(new PopStateEvent('popstate', { state: { vocoSubPage: 'schedule' } }));
-          }}
-        />
+      {/* Morning Note Screen (Lazy — from Daily Schedule Start Notification) */}
+      {showMorningNote && dailyScheduleForMorningNote && (
+        <Suspense fallback={<LazyOverlayFallback />}>
+          <MorningNoteScreen
+            title={dailyScheduleForMorningNote.morningNoteTitle}
+            text={dailyScheduleForMorningNote.morningNoteText}
+            totalWords={words.length}
+            endTime={dailyScheduleForMorningNote.endTime}
+            intervalMinutes={reminderInterval}
+            shuffleImages={Boolean(dailyScheduleForMorningNote.morningNoteShuffleImages)}
+            onOpened={() => {
+              markMorningNoteRead();
+            }}
+            onClose={() => setShowMorningNote(false)}
+            onGoToSettings={() => {
+              setShowMorningNote(false);
+              navigateToTab(TABS.indexOf('settings'));
+              window.history.pushState({ vocoSubPage: 'schedule' }, '');
+              window.dispatchEvent(new PopStateEvent('popstate', { state: { vocoSubPage: 'schedule' } }));
+            }}
+          />
+        </Suspense>
       )}
 
       {/* Shared Choose Words for Reminders Bottom Sheet */}

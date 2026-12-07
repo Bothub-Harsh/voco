@@ -130,7 +130,11 @@ describe('Flashcard Practice Mode & Session Helpers', () => {
     expect(stripMarkdownAsterisks('**Serene**')).toBe('Serene');
     expect(stripMarkdownAsterisks('*Calm*')).toBe('Calm');
 
-    const el = FormattedMeaning({
+    const fmFn =
+      typeof FormattedMeaning === 'function'
+        ? FormattedMeaning
+        : (FormattedMeaning as unknown as { type: (p: React.ComponentProps<typeof FormattedMeaning>) => React.ReactNode }).type;
+    const el = fmFn({
       text: 'Shows *quiet* and **gentle** Serene care *today.',
       targetWord: 'Serene',
     }) as React.ReactElement;
