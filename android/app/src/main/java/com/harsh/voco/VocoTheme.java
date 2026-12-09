@@ -6,6 +6,7 @@ import android.graphics.drawable.GradientDrawable;
 import android.graphics.drawable.StateListDrawable;
 import android.view.View;
 import android.widget.Button;
+import android.widget.ImageButton;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.TextView;
@@ -308,12 +309,43 @@ public class VocoTheme {
             styleLabelsRecursively(cardBack, textMuted);
         }
 
-        // 15. Bottom Action Button (Next / Close)
+        // 15. Pending Word Browse Arrows & Position Label
+        LinearLayout browseBar = activity.findViewById(R.id.layout_browse_bar);
+        if (browseBar != null) {
+            browseBar.setBackgroundColor(Color.TRANSPARENT);
+        }
+        ImageButton btnPrevWord = activity.findViewById(R.id.btn_prev_word);
+        if (btnPrevWord != null) {
+            styleBrowseArrowButton(btnPrevWord, density);
+        }
+        ImageButton btnNextWord = activity.findViewById(R.id.btn_next_word);
+        if (btnNextWord != null) {
+            styleBrowseArrowButton(btnNextWord, density);
+        }
+        TextView textBrowsePosition = activity.findViewById(R.id.text_browse_position);
+        if (textBrowsePosition != null) {
+            textBrowsePosition.setTextColor(textSecondary);
+        }
+
+        // 16. Bottom Action Button (Next / Close)
         Button btnBottomAction = activity.findViewById(R.id.btn_bottom_action);
         if (btnBottomAction != null) {
             btnBottomAction.setBackground(createButtonDrawable(accent, accentHover, 12f, density));
             btnBottomAction.setTextColor(Color.WHITE);
         }
+    }
+
+    /**
+     * Styles a 48dp pending-word navigation arrow button with theme fill, visible border, and accent icon tint.
+     */
+    private void styleBrowseArrowButton(ImageButton button, float density) {
+        GradientDrawable normal = createRoundedDrawable(bgInner, border, 1f, 12f, density);
+        GradientDrawable pressed = createRoundedDrawable(accentSoft, accentBorder, 1.5f, 12f, density);
+        StateListDrawable bg = new StateListDrawable();
+        bg.addState(new int[]{android.R.attr.state_pressed}, pressed);
+        bg.addState(new int[]{}, normal);
+        button.setBackground(bg);
+        button.setColorFilter(accent);
     }
 
     /**

@@ -63,6 +63,7 @@ public class VocoAlarmScheduler {
     public static final String KEY_STRICT_RECENTLY_SOLVED = "strict_recently_solved";
     public static final String KEY_STRICT_WORD_ID_MAP = "strict_word_id_map";
     public static final String KEY_OPEN_QUIZ_WORD_ID = "open_quiz_word_id";
+    private static final String KEY_POPUP_OPENED_NOTIF_IDS = "popup_opened_notif_ids";
     public static final String KEY_BACKLOG_PAUSE_LIMIT = "strict_backlog_pause_limit";
     public static final int DEFAULT_BACKLOG_PAUSE_LIMIT = 20;
     public static final String KEY_LAST_STRICT_REPOST_TIME_PREFIX = "last_strict_repost_time_";
@@ -1440,6 +1441,143 @@ public class VocoAlarmScheduler {
         }
     }
 
+    public static void registerPopupTappedNotifId(Context context, int notifId) {
+        if (context == null || notifId == -1)
+            return;
+        try {
+            SharedPreferences prefs = getPrefs(context);
+            JSONArray arr = new JSONArray(prefs.getString(KEY_POPUP_OPENED_NOTIF_IDS, "[]"));
+            for (int i = 0; i < arr.length(); i++) {
+                if (arr.optInt(i, -1) == notifId) {
+                    return;
+                }
+            }
+            arr.put(notifId);
+            prefs.edit().putString(KEY_POPUP_OPENED_NOTIF_IDS, arr.toString()).commit();
+        } catch (Exception ignored) {
+        }
+    }
+
+    public static void unregisterPopupTappedNotifId(Context context, int notifId) {
+        if (context == null || notifId == -1)
+            return;
+        try {
+            SharedPreferences prefs = getPrefs(context);
+            JSONArray arr = new JSONArray(prefs.getString(KEY_POPUP_OPENED_NOTIF_IDS, "[]"));
+            JSONArray updated = new JSONArray();
+            for (int i = 0; i < arr.length(); i++) {
+                int id = arr.optInt(i, -1);
+                if (id != -1 && id != notifId) {
+                    updated.put(id);
+                }
+            }
+            prefs.edit().putString(KEY_POPUP_OPENED_NOTIF_IDS, updated.toString()).commit();
+        } catch (Exception ignored) {
+        }
+    }
+
+    public static void clearPopupOpenedNotifIds(Context context) {
+        if (context == null)
+            return;
+        getPrefs(context).edit().remove(KEY_POPUP_OPENED_NOTIF_IDS).commit();
+    }
+
+    /**
+     * Removes any pending-queue entries whose notifications were cancelled when tapped open in
+     * the popup without ever being solved, leaving untouched notifications in the drawer intact.
+     */
+    public static void cleanupPopupOpenedEntriesOnDismiss(Context context, int tappedNotifId, String tappedWordId) {
+        if (context == null)
+            return;
+        Set<Integer> openedIds = getPopupOpenedNotifIds(context);
+        if (tappedNotifId != -1) {
+            openedIds.add(tappedNotifId);
+        }
+        clearPopupOpenedNotifIds(context);
+        for (int nid : openedIds) {
+            if (nid != -1) {
+                removePendingNotification(context, nid, (nid == tappedNotifId) ? tappedWordId : null);
+            }
+        }
+        sanitizePendingQueue(context);
+    }
+
+    private static Set<Integer> getPopupOpenedNotifIds(Context context) {
+        Set<Integer> set = new HashSet<>();
+        if (context == null)
+            return set;
+        try {
+            JSONArray arr = new JSONArray(getPrefs(context).getString(KEY_POPUP_OPENED_NOTIF_IDS, "[]"));
+            for (int i = 0; i < arr.length(); i++) {
+                int id = arr.optInt(i, -1);
+                if (id != -1) {
+                    set.add(id);
+                }
+            }
+        } catch (Exception ignored) {
+        }
+        return set;
+    }
+
+    /**
+     * Returns unsolved pending notification words ordered oldest-first by posted timestamp.
+     * In strict mode reads KEY_STRICT_PENDING_LIST (visible + overflow); otherwise KEY_PENDING_QUEUE.
+     */
+    public static List<JSONObject> getOrderedPendingBrowseList(Context context) {
+        List<JSONObject> rawItems = new ArrayList<>();
+        if (context == null) {
+            return rawItems;
+        }
+        if (isStrictMode(context)) {
+            rawItems.addAll(getStrictPendingList(context));
+        } else {
+            JSONArray arr = sanitizePendingQueue(context);
+            for (int i = 0; i < arr.length(); i++) {
+                JSONObject obj = arr.optJSONObject(i);
+                if (obj != null) {
+                    rawItems.add(obj);
+                }
+            }
+        }
+
+        if (rawItems.size() <= 1) {
+            return rawItems;
+        }
+
+        final class IndexedItem {
+            final JSONObject obj;
+            final int index;
+
+            IndexedItem(JSONObject obj, int index) {
+                this.obj = obj;
+                this.index = index;
+            }
+        }
+
+        List<IndexedItem> indexed = new ArrayList<>(rawItems.size());
+        for (int i = 0; i < rawItems.size(); i++) {
+            JSONObject obj = rawItems.get(i);
+            if (obj != null) {
+                indexed.add(new IndexedItem(obj, i));
+            }
+        }
+
+        java.util.Collections.sort(indexed, (a, b) -> {
+            long tsA = a.obj.optLong("timestamp", 0L);
+            long tsB = b.obj.optLong("timestamp", 0L);
+            if (tsA > 0L && tsB > 0L && tsA != tsB) {
+                return Long.compare(tsA, tsB);
+            }
+            return Integer.compare(a.index, b.index);
+        });
+
+        List<JSONObject> sorted = new ArrayList<>(indexed.size());
+        for (IndexedItem entry : indexed) {
+            sorted.add(entry.obj);
+        }
+        return sorted;
+    }
+
     public static void updateWordsAndPruneQueue(Context context, String wordsJson) {
         SharedPreferences prefs = getPrefs(context);
         Set<String> validIds = new HashSet<>();
@@ -1977,7 +2115,8 @@ public class VocoAlarmScheduler {
                     updated.put(obj);
                 }
             }
-            prefs.edit().putString(KEY_PENDING_QUEUE, updated.toString()).apply();
+            prefs.edit().putString(KEY_PENDING_QUEUE, updated.toString()).commit();
+            unregisterPopupTappedNotifId(context, notifId);
             Log.d(TAG, "Removed from pending queue (Remaining: " + updated.length() + ")");
         } catch (Exception e) {
             Log.e(TAG, "Error removing pending notification", e);
@@ -2044,6 +2183,8 @@ public class VocoAlarmScheduler {
             }
 
             org.json.JSONArray sanitized = new org.json.JSONArray();
+            Set<Integer> openedPopupNotifIds = getPopupOpenedNotifIds(context);
+            String openWordId = getOpenQuizWordId(context);
             for (int i = 0; i < arr.length(); i++) {
                 org.json.JSONObject item = arr.getJSONObject(i);
                 long timestamp = item.optLong("timestamp", 0);
@@ -2056,7 +2197,12 @@ public class VocoAlarmScheduler {
                 // check if the notification was dismissed from the drawer without triggering
                 // receiver
                 int notifId = item.optInt("notifId", -1);
-                if (activeNotifIds != null && !activeNotifIds.isEmpty() && notifId != -1 && (now - timestamp > 5000)) {
+                String wId = item.optString("wordId", "");
+                boolean preserveForOpenPopup =
+                        (notifId != -1 && openedPopupNotifIds.contains(notifId))
+                        || (!openWordId.isEmpty() && openWordId.equals(wId));
+                if (!preserveForOpenPopup && activeNotifIds != null && !activeNotifIds.isEmpty() && notifId != -1
+                        && (now - timestamp > 5000)) {
                     if (!activeNotifIds.contains(notifId)) {
                         continue; // notification is no longer in notification drawer
                     }
@@ -2066,7 +2212,7 @@ public class VocoAlarmScheduler {
             }
 
             if (sanitized.length() != arr.length()) {
-                prefs.edit().putString(KEY_PENDING_QUEUE, sanitized.toString()).apply();
+                prefs.edit().putString(KEY_PENDING_QUEUE, sanitized.toString()).commit();
             }
             return sanitized;
         } catch (Exception e) {

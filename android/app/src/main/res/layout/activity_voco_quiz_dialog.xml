@@ -74,14 +74,15 @@
                         android:visibility="gone" />
                 </LinearLayout>
 
-                <ImageView
+                <ImageButton
                     android:id="@+id/btn_dismiss_x"
-                    android:layout_width="28dp"
-                    android:layout_height="28dp"
+                    android:layout_width="44dp"
+                    android:layout_height="44dp"
                     android:background="?android:attr/selectableItemBackgroundBorderless"
                     android:contentDescription="Close"
-                    android:padding="4dp"
-                    android:src="@drawable/ic_stat_voco" />
+                    android:padding="10dp"
+                    android:scaleType="centerInside"
+                    android:src="@drawable/ic_close_x" />
             </LinearLayout>
 
             <!-- ── 3D FLIP CARD CONTAINER ── -->
@@ -254,12 +255,57 @@
                 </LinearLayout>
             </FrameLayout>
 
+            <!-- ── PENDING NOTIFICATION WORDS BROWSE ARROWS BAR ── -->
+            <LinearLayout
+                android:id="@+id/layout_browse_bar"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="10dp"
+                android:gravity="center_vertical"
+                android:orientation="horizontal"
+                android:visibility="gone">
+
+                <ImageButton
+                    android:id="@+id/btn_prev_word"
+                    android:layout_width="48dp"
+                    android:layout_height="48dp"
+                    android:contentDescription="Previous word"
+                    android:padding="12dp"
+                    android:scaleType="centerInside"
+                    android:src="@drawable/ic_chevron_left"
+                    android:visibility="invisible" />
+
+                <TextView
+                    android:id="@+id/text_browse_position"
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_weight="1"
+                    android:ellipsize="end"
+                    android:gravity="center"
+                    android:maxLines="1"
+                    android:paddingHorizontal="8dp"
+                    android:text="1 of 1"
+                    android:textColor="#64748B"
+                    android:textSize="12sp"
+                    android:textStyle="bold" />
+
+                <ImageButton
+                    android:id="@+id/btn_next_word"
+                    android:layout_width="48dp"
+                    android:layout_height="48dp"
+                    android:contentDescription="Next pending word"
+                    android:padding="12dp"
+                    android:scaleType="centerInside"
+                    android:src="@drawable/ic_chevron_right"
+                    android:visibility="invisible" />
+            </LinearLayout>
+
             <!-- ── DYNAMIC NAVIGATION BUTTON: Next or Close ── -->
             <Button
                 android:id="@+id/btn_bottom_action"
                 style="?android:attr/borderlessButtonStyle"
                 android:layout_width="match_parent"
-                android:layout_height="46dp"
+                android:layout_height="48dp"
                 android:layout_marginTop="10dp"
                 android:background="@drawable/bg_btn_primary"
                 android:text="Close"
