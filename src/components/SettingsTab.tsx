@@ -65,6 +65,7 @@ interface SettingsTabProps {
   strictMode?: boolean;
   onToggleStrictMode?: (enabled: boolean) => Promise<void>;
   reminderPoolCount?: number;
+  refreshNonce?: number;
 }
 
 export type SettingsSubPage = 'server' | 'reminders' | 'schedule' | 'themes' | 'style' | 'data' | 'device';
@@ -126,6 +127,7 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
   strictMode = false,
   onToggleStrictMode,
   reminderPoolCount,
+  refreshNonce = 0,
 }) => {
   const native = isNativeApp();
   const [exactAlarmStatus, setExactAlarmStatus] = useState<'granted' | 'prompt' | 'unsupported'>('prompt');
@@ -357,7 +359,25 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
       isMounted = false;
       window.removeEventListener('focus', onFocus);
     };
-  }, [native, isActiveTab, subPage]);
+  }, [native, isActiveTab, subPage, refreshNonce]);
+
+  // Explicit pull-to-refresh re-syncs native schedule config without requiring tab toggle
+  useEffect(() => {
+    if (refreshNonce <= 0) return;
+    if (native) {
+      syncDailyScheduleFromNative().then((synced) => {
+        if (!synced) return;
+        setScheduleConfig((prev) =>
+          JSON.stringify(prev) === JSON.stringify(synced) ? prev : synced
+        );
+      });
+    } else {
+      const latest = getDailyScheduleConfig();
+      setScheduleConfig((prev) =>
+        JSON.stringify(prev) === JSON.stringify(latest) ? prev : latest
+      );
+    }
+  }, [native, refreshNonce]);
 
   const scheduleStatus = computeDailyScheduleStatus(scheduleConfig, new Date(), remindersActive);
 
@@ -368,7 +388,7 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
       ? 'Checking connection...'
       : backendStatus?.state === 'waking'
         ? 'Waking up...'
-        : backendStatus?.state === 'down'
+        : backendStatus?.state === 'down' || (backendStatus?.state === 'unavailable' && backendStatus.reachable === false)
           ? 'Offline or sleeping'
           : backendStatus?.state === 'ai_problem'
             ? 'Key error'
@@ -416,6 +436,7 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
             strictMode={strictMode}
             onToggleStrictMode={onToggleStrictMode}
             reminderPoolCount={reminderPoolCount}
+            refreshNonce={refreshNonce}
             onBack={handleBack}
           />
         )}
@@ -445,6 +466,7 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
             onToggleMorningNoteShuffle={handleToggleMorningNoteShuffle}
             onSaveMorningNote={handleSaveMorningNote}
             onResetMorningNote={handleResetMorningNote}
+            refreshNonce={refreshNonce}
             onBack={handleBack}
           />
         )}

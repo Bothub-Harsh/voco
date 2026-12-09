@@ -3,9 +3,12 @@ package com.harsh.voco;
 import android.Manifest;
 import android.app.Notification;
 import android.app.NotificationManager;
+import android.content.ComponentName;
 import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
+import android.content.pm.PackageManager;
+import android.content.pm.ResolveInfo;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Environment;
@@ -13,6 +16,8 @@ import android.os.SystemClock;
 import android.provider.Settings;
 import android.speech.tts.TextToSpeech;
 import android.util.Log;
+
+import org.json.JSONObject;
 
 import com.getcapacitor.JSObject;
 import com.getcapacitor.Plugin;
@@ -23,6 +28,7 @@ import com.getcapacitor.annotation.Permission;
 
 import java.io.File;
 import java.io.FileWriter;
+import java.util.List;
 import java.util.Locale;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -59,7 +65,9 @@ public class VocoNotificationPlugin extends Plugin {
         Context ctx = getContext();
         VocoAlarmScheduler.createNotificationChannel(ctx);
         VocoAlarmScheduler.createStrictNotificationChannels(ctx);
+        VocoAlarmScheduler.createScheduleNotificationChannel(ctx);
         VocoAlarmScheduler.reconcileStrictNotifications(ctx);
+        VocoAlarmScheduler.ensureMorningState(ctx, "app_start");
 
         // Initialize TTS engine
         tts = new TextToSpeech(getContext(), status -> {
@@ -134,6 +142,7 @@ public class VocoNotificationPlugin extends Plugin {
             call.resolve(ret);
             return;
         }
+        VocoAlarmScheduler.syncDirectBootScheduleMirror(ctx);
         long wallClockTarget = System.currentTimeMillis() + (intervalMins * 60 * 1000L);
 
         JSObject ret = new JSObject();
@@ -165,14 +174,14 @@ public class VocoNotificationPlugin extends Plugin {
 
             if (isInside) {
                 // Stopped during active window: pause reminders for the rest of today only
-                String todayDateStr = VocoAlarmScheduler.getTodayDateString();
+                String todayDateStr = VocoAlarmScheduler.getTodayDateString(ctx);
                 prefs.edit().putString(VocoAlarmScheduler.KEY_SCHEDULE_PAUSED_DATE, todayDateStr).apply();
+                VocoAlarmScheduler.syncDirectBootScheduleMirror(ctx);
                 Log.d(TAG, "Manual stop during schedule window: Paused for today (" + todayDateStr + ")");
             }
         }
 
         VocoAlarmScheduler.cancelAlarms(ctx);
-        VocoAlarmScheduler.markMorningNoteRead(ctx);
         JSObject ret = new JSObject();
         ret.put("success", true);
         call.resolve(ret);
@@ -206,8 +215,15 @@ public class VocoNotificationPlugin extends Plugin {
         boolean persistent = persistentObj != null ? persistentObj : true;
 
         Context ctx = getContext();
+        SharedPreferences prefs = VocoAlarmScheduler.getPrefs(ctx);
         boolean prevPersistent = VocoAlarmScheduler.isMorningNotePersistent(ctx);
-        SharedPreferences.Editor editor = VocoAlarmScheduler.getPrefs(ctx).edit();
+        boolean prevEnabled = prefs.getBoolean(VocoAlarmScheduler.KEY_SCHEDULE_ENABLED, false);
+        String prevStartTime = prefs.getString(VocoAlarmScheduler.KEY_SCHEDULE_START_TIME, "08:00");
+        int[] newStartParts = VocoAlarmScheduler.parseHourMinute(startTime, 8, 0);
+        int[] newEndParts = VocoAlarmScheduler.parseHourMinute(endTime, 21, 0);
+        java.util.Set<Integer> allowedDays = VocoAlarmScheduler.parseDaysSet(daysJson);
+
+        SharedPreferences.Editor editor = prefs.edit();
         editor.putBoolean(VocoAlarmScheduler.KEY_SCHEDULE_ENABLED, enabled);
         editor.putString(VocoAlarmScheduler.KEY_SCHEDULE_START_TIME, startTime);
         editor.putString(VocoAlarmScheduler.KEY_SCHEDULE_END_TIME, endTime);
@@ -216,7 +232,21 @@ public class VocoNotificationPlugin extends Plugin {
         editor.putString(VocoAlarmScheduler.KEY_SCHEDULE_MORNING_NOTE_TITLE, morningNoteTitle);
         editor.putString(VocoAlarmScheduler.KEY_SCHEDULE_MORNING_NOTE_TEXT, morningNoteText);
         editor.putBoolean(VocoAlarmScheduler.KEY_SCHEDULE_MORNING_NOTE_PERSISTENT, persistent);
+
+        java.util.Calendar nowCal = VocoAlarmScheduler.getEffectiveNowCalendar(ctx);
+        if (enabled && (!prevEnabled || !startTime.equals(prevStartTime))) {
+            java.util.Calendar todayStart = (java.util.Calendar) nowCal.clone();
+            todayStart.set(java.util.Calendar.HOUR_OF_DAY, newStartParts[0]);
+            todayStart.set(java.util.Calendar.MINUTE, newStartParts[1]);
+            todayStart.set(java.util.Calendar.SECOND, 0);
+            todayStart.set(java.util.Calendar.MILLISECOND, 0);
+            if (todayStart.getTimeInMillis() > nowCal.getTimeInMillis()) {
+                editor.remove(VocoAlarmScheduler.KEY_MORNING_LAST_POSTED_DATE);
+                editor.remove(VocoAlarmScheduler.KEY_MORNING_TODAY_STATE);
+            }
+        }
         editor.apply();
+        VocoAlarmScheduler.syncDirectBootScheduleMirror(ctx);
 
         if (prevPersistent != persistent) {
             VocoAlarmScheduler.onMorningNotePersistentChanged(ctx, persistent);
@@ -228,15 +258,10 @@ public class VocoNotificationPlugin extends Plugin {
             VocoAlarmScheduler.cancelDailySchedule(ctx);
         }
 
-        int[] startParts = VocoAlarmScheduler.parseHourMinute(startTime, 8, 0);
-        int[] endParts = VocoAlarmScheduler.parseHourMinute(endTime, 21, 0);
-        java.util.Set<Integer> allowedDays = VocoAlarmScheduler.parseDaysSet(daysJson);
-        java.util.Calendar cal = java.util.Calendar.getInstance();
-        boolean isInside = VocoAlarmScheduler.isInsideScheduleWindow(cal, startParts[0], startParts[1], endParts[0],
-                endParts[1], allowedDays);
-        String todayDateStr = VocoAlarmScheduler.getTodayDateString();
-        String pausedDate = VocoAlarmScheduler.getPrefs(ctx).getString(VocoAlarmScheduler.KEY_SCHEDULE_PAUSED_DATE,
-                null);
+        boolean isInside = VocoAlarmScheduler.isInsideScheduleWindow(nowCal, newStartParts[0], newStartParts[1],
+                newEndParts[0], newEndParts[1], allowedDays);
+        String todayDateStr = VocoAlarmScheduler.getTodayDateString(ctx);
+        String pausedDate = prefs.getString(VocoAlarmScheduler.KEY_SCHEDULE_PAUSED_DATE, null);
 
         JSObject ret = new JSObject();
         ret.put("success", true);
@@ -259,12 +284,12 @@ public class VocoNotificationPlugin extends Plugin {
         String morningNoteTitle = prefs.getString(VocoAlarmScheduler.KEY_SCHEDULE_MORNING_NOTE_TITLE, "");
         String morningNoteText = prefs.getString(VocoAlarmScheduler.KEY_SCHEDULE_MORNING_NOTE_TEXT, "");
         String pausedDate = prefs.getString(VocoAlarmScheduler.KEY_SCHEDULE_PAUSED_DATE, null);
-        String todayDateStr = VocoAlarmScheduler.getTodayDateString();
+        String todayDateStr = VocoAlarmScheduler.getTodayDateString(ctx);
 
         int[] startParts = VocoAlarmScheduler.parseHourMinute(startTime, 8, 0);
         int[] endParts = VocoAlarmScheduler.parseHourMinute(endTime, 21, 0);
         java.util.Set<Integer> allowedDays = VocoAlarmScheduler.parseDaysSet(daysJson);
-        java.util.Calendar cal = java.util.Calendar.getInstance();
+        java.util.Calendar cal = VocoAlarmScheduler.getEffectiveNowCalendar(ctx);
         boolean isInside = VocoAlarmScheduler.isInsideScheduleWindow(cal, startParts[0], startParts[1], endParts[0],
                 endParts[1], allowedDays);
         boolean isPausedToday = todayDateStr.equals(pausedDate);
@@ -657,6 +682,135 @@ public class VocoNotificationPlugin extends Plugin {
         ctx.startActivity(intent);
         JSObject ret = new JSObject();
         ret.put("opened", true);
+        call.resolve(ret);
+    }
+
+    @PluginMethod
+    public void openAutostartSettings(PluginCall call) {
+        Context ctx = getContext();
+        Intent[] oemCandidates = new Intent[] {
+                // Oppo / Realme / OnePlus (ColorOS / Realme UI newer & older)
+                new Intent().setComponent(new ComponentName("com.coloros.safecenter",
+                        "com.coloros.safecenter.permission.startup.StartupAppListActivity")),
+                new Intent().setComponent(new ComponentName("com.coloros.safecenter",
+                        "com.coloros.safecenter.startupapp.StartupAppListActivity")),
+                new Intent().setComponent(new ComponentName("com.oplus.safecenter",
+                        "com.oplus.safecenter.permission.startup.StartupAppListActivity")),
+                new Intent().setComponent(new ComponentName("com.oplus.safecenter",
+                        "com.oplus.safecenter.startupapp.StartupAppListActivity")),
+                new Intent().setComponent(new ComponentName("com.coloros.oppoguardelf",
+                        "com.coloros.powermanager.fuelgaue.PowerUsageModelActivity")),
+                // Vivo / iQOO
+                new Intent().setComponent(new ComponentName("com.iqoo.secure",
+                        "com.iqoo.secure.ui.phoneoptimize.AddWhiteListActivity")),
+                new Intent().setComponent(new ComponentName("com.vivo.permissionmanager",
+                        "com.vivo.permissionmanager.activity.BgStartUpManagerActivity")),
+                // Xiaomi / Redmi / Poco (MIUI / HyperOS)
+                new Intent().setComponent(new ComponentName("com.miui.securitycenter",
+                        "com.miui.permcenter.autostart.AutoStartManagementActivity")),
+                // Huawei / Honor
+                new Intent().setComponent(new ComponentName("com.huawei.systemmanager",
+                        "com.huawei.systemmanager.startupmgr.ui.StartupNormalAppListActivity"))
+        };
+
+        PackageManager pm = ctx.getPackageManager();
+        for (Intent candidate : oemCandidates) {
+            try {
+                List<ResolveInfo> resolved = pm.queryIntentActivities(candidate, PackageManager.MATCH_DEFAULT_ONLY);
+                if (resolved != null && !resolved.isEmpty()) {
+                    candidate.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                    ctx.startActivity(candidate);
+                    JSObject ret = new JSObject();
+                    ret.put("opened", true);
+                    ret.put("usedFallback", false);
+                    ComponentName cn = candidate.getComponent();
+                    ret.put("component", cn != null ? cn.flattenToShortString() : "");
+                    call.resolve(ret);
+                    return;
+                }
+            } catch (Exception e) {
+                Log.w(TAG, "OEM autostart intent skipped (" + candidate.getComponent() + "): " + e.getMessage());
+            }
+        }
+
+        // Safe fallback to App Info screen
+        Intent fallback = new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS);
+        fallback.setData(Uri.parse("package:" + ctx.getPackageName()));
+        fallback.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+        ctx.startActivity(fallback);
+        JSObject ret = new JSObject();
+        ret.put("opened", true);
+        ret.put("usedFallback", true);
+        ret.put("component", "app_details");
+        call.resolve(ret);
+    }
+
+    @PluginMethod
+    public void getMorningReliabilityStatus(PluginCall call) {
+        Context ctx = getContext();
+        JSONObject status = VocoAlarmScheduler.getMorningReliabilityStatus(ctx);
+        JSObject ret = new JSObject();
+        ret.put("scheduleEnabled", status.optBoolean("scheduleEnabled", false));
+        ret.put("lastFiredAt", status.optLong("lastFiredAt", 0L));
+        ret.put("lastFiredSource", status.optString("lastFiredSource", ""));
+        ret.put("nextScheduledAt", status.optLong("nextScheduledAt", 0L));
+        ret.put("scheduledCount", status.optInt("scheduledCount", 0));
+        ret.put("todayNoteStatus", status.optString("todayNoteStatus", "off"));
+        ret.put("todayDate", status.optString("todayDate", ""));
+        ret.put("lastPostedDate", status.optString("lastPostedDate", ""));
+        ret.put("lastReadDate", status.optString("lastReadDate", ""));
+        ret.put("unread", status.optBoolean("unread", false));
+        ret.put("unreadDate", status.optString("unreadDate", ""));
+        ret.put("exactAlarmGranted", status.optBoolean("exactAlarmGranted", true));
+        ret.put("notificationsEnabled", status.optBoolean("notificationsEnabled", true));
+        ret.put("channelBlockedOrLowered", status.optBoolean("channelBlockedOrLowered", false));
+        ret.put("channelImportance", status.optInt("channelImportance", 4));
+        ret.put("batteryUnrestricted", status.optBoolean("batteryUnrestricted", false));
+        ret.put("manufacturer", status.optString("manufacturer", ""));
+        call.resolve(ret);
+    }
+
+    @PluginMethod
+    public void debugSetMorningClockOverride(PluginCall call) {
+        Context ctx = getContext();
+        if (!VocoAlarmScheduler.isDebuggableBuild(ctx)) {
+            JSObject ret = new JSObject();
+            ret.put("success", false);
+            ret.put("disabled", true);
+            call.resolve(ret);
+            return;
+        }
+        int dayOffset = call.getInt("dayOffset", 0);
+        String timeHm = call.getString("timeHm", null);
+        boolean clearPosted = Boolean.TRUE.equals(call.getBoolean("clearPosted", false));
+        boolean runEnsure = Boolean.TRUE.equals(call.getBoolean("runEnsure", true));
+
+        SharedPreferences.Editor ed = VocoAlarmScheduler.getPrefs(ctx).edit();
+        ed.putInt(VocoAlarmScheduler.KEY_DEBUG_DAY_OFFSET, dayOffset);
+        if (timeHm != null && !timeHm.isEmpty()) {
+            ed.putString(VocoAlarmScheduler.KEY_DEBUG_TIME_OVERRIDE_HM, timeHm);
+        } else {
+            ed.remove(VocoAlarmScheduler.KEY_DEBUG_TIME_OVERRIDE_HM);
+        }
+        if (clearPosted) {
+            ed.remove(VocoAlarmScheduler.KEY_MORNING_LAST_POSTED_DATE);
+            ed.remove(VocoAlarmScheduler.KEY_MORNING_LAST_READ_DATE);
+            ed.remove(VocoAlarmScheduler.KEY_MORNING_TODAY_STATE);
+        }
+        ed.apply();
+
+        if (runEnsure) {
+            VocoAlarmScheduler.ensureMorningState(ctx, "debug_clock_override");
+        }
+        JSONObject status = VocoAlarmScheduler.getMorningReliabilityStatus(ctx);
+        JSObject ret = new JSObject();
+        ret.put("success", true);
+        ret.put("todayDate", status.optString("todayDate", ""));
+        ret.put("todayNoteStatus", status.optString("todayNoteStatus", ""));
+        ret.put("unread", status.optBoolean("unread", false));
+        ret.put("unreadDate", status.optString("unreadDate", ""));
+        ret.put("lastPostedDate", status.optString("lastPostedDate", ""));
+        ret.put("scheduledCount", status.optInt("scheduledCount", 0));
         call.resolve(ret);
     }
 

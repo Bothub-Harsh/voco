@@ -24,3 +24,10 @@ export function acquireBodyScrollLock(): () => void {
     }
   };
 }
+
+/**
+ * Returns true whenever any modal, bottom sheet, or fullscreen overlay holds a body scroll lock.
+ */
+export function isBodyScrollLocked(): boolean {
+  return lockCount > 0;
+}

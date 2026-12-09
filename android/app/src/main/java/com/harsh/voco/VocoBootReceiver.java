@@ -25,15 +25,35 @@ public class VocoBootReceiver extends BroadcastReceiver {
     private void handleBoot(Context context, Intent intent) {
         String action = intent != null ? intent.getAction() : null;
         Log.d(TAG, "System event received in VocoBootReceiver: " + action);
+        VocoAlarmScheduler.logMorningDebug(context, "BOOT_RECEIVER_TRIGGERED: action=" + action + " unlocked=" + VocoAlarmScheduler.isUserUnlocked(context));
+
+        // Direct Boot (LOCKED_BOOT_COMPLETED before device PIN/pattern unlock):
+        // CE SharedPreferences & WorkManager are unavailable until unlock, so restore 7-day
+        // alarms safely from Device-Encrypted storage without touching CE state.
+        if (!VocoAlarmScheduler.isUserUnlocked(context)) {
+            VocoAlarmScheduler.restoreScheduleAlarmsDirectBoot(context);
+            return;
+        }
 
         SharedPreferences prefs = VocoAlarmScheduler.getPrefs(context);
         boolean scheduleEnabled = prefs.getBoolean(VocoAlarmScheduler.KEY_SCHEDULE_ENABLED, false);
         boolean remindersEnabled = prefs.getBoolean(VocoAlarmScheduler.KEY_ENABLED, false);
 
-        // 1. Restore automatic daily schedule if user enabled it
+        String sourceTag = "boot";
+        if (Intent.ACTION_USER_UNLOCKED.equals(action)) {
+            sourceTag = "user_unlock";
+        } else if (Intent.ACTION_MY_PACKAGE_REPLACED.equals(action)) {
+            sourceTag = "app_update";
+        } else if (Intent.ACTION_TIME_CHANGED.equals(action)) {
+            sourceTag = "time_set";
+        } else if (Intent.ACTION_TIMEZONE_CHANGED.equals(action)) {
+            sourceTag = "timezone_changed";
+        }
+
+        // 1. Restore Daily Schedule (7-day setAlarmClock alarms + WorkManager watchdog + missed recovery)
         if (scheduleEnabled) {
-            Log.d(TAG, "Restoring Daily Schedule after system event: " + action);
-            VocoAlarmScheduler.setupDailySchedule(context);
+            Log.d(TAG, "Restoring Daily Schedule via ensureMorningState (" + sourceTag + ")");
+            VocoAlarmScheduler.ensureMorningState(context, sourceTag);
         }
 
         // 2. Restore active interval reminder alarms if reminders were running
@@ -58,7 +78,7 @@ public class VocoBootReceiver extends BroadcastReceiver {
             VocoAlarmScheduler.reconcileStrictNotifications(context);
         }
 
-        // 4. In Daily Schedule, restore persistent morning note if unread
+        // 4. Reconcile persistent morning note even if Daily Schedule was later toggled or still unread
         VocoAlarmScheduler.reconcileMorningNoteNotification(context);
     }
 }

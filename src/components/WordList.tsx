@@ -121,6 +121,7 @@ interface WordListProps {
   onRemoveWordsFromSection?: (wordIds: string[], sectionId: string) => Promise<void>;
   onManageWordSections?: (wordId: string, sectionIds: string[]) => Promise<void>;
   wordSectionMap?: Record<string, string[]>;
+  onSelectionModeChange?: (active: boolean) => void;
 }
 
 export const WordList: React.FC<WordListProps> = ({
@@ -151,6 +152,7 @@ export const WordList: React.FC<WordListProps> = ({
   onRemoveWordsFromSection,
   onManageWordSections,
   wordSectionMap = {},
+  onSelectionModeChange,
 }) => {
   const [deletingId, setDeletingId] = useState<string | null>(null);
   const [editingWord, setEditingWord] = useState<VocabularyWord | null>(null);
@@ -218,6 +220,29 @@ export const WordList: React.FC<WordListProps> = ({
   }, []);
 
   // Bottom Sheet manages its own Escape, popstate, scroll-lock, and focus restoration.
+
+  // Prune any selected word IDs that no longer exist after external refreshes
+  useEffect(() => {
+    const validIds = new Set(words.map((w) => w.id));
+    setSelectedIds((prev) => {
+      if (prev.size === 0) return prev;
+      let changed = false;
+      const next = new Set<string>();
+      for (const id of prev) {
+        if (validIds.has(id)) next.add(id);
+        else changed = true;
+      }
+      return changed ? next : prev;
+    });
+    if (words.length === 0) {
+      setIsSelectionMode(false);
+    }
+  }, [words]);
+
+  const selectionActiveForParent = words.length > 0 && (isSelectionMode || selectedIds.size > 0);
+  useEffect(() => {
+    onSelectionModeChange?.(selectionActiveForParent);
+  }, [selectionActiveForParent, onSelectionModeChange]);
 
   // Undo Toast Timer Auto-Dismiss
   const showUndoToast = useCallback((toast: UndoToastState) => {

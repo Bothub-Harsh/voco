@@ -47,6 +47,26 @@ interface VocoSchedulerPlugin {
   openExactAlarmSettings(): Promise<{ opened: boolean }>;
   openBatterySettings(): Promise<{ opened: boolean }>;
   openAppSettings(): Promise<{ opened: boolean }>;
+  openAutostartSettings(): Promise<{ opened: boolean; usedFallback?: boolean; component?: string }>;
+  getMorningReliabilityStatus(): Promise<{
+    scheduleEnabled: boolean;
+    lastFiredAt: number;
+    lastFiredSource: string;
+    nextScheduledAt: number;
+    scheduledCount: number;
+    todayNoteStatus: string;
+    todayDate: string;
+    lastPostedDate: string;
+    lastReadDate: string;
+    unread: boolean;
+    unreadDate: string;
+    exactAlarmGranted: boolean;
+    notificationsEnabled: boolean;
+    channelBlockedOrLowered: boolean;
+    channelImportance: number;
+    batteryUnrestricted: boolean;
+    manufacturer: string;
+  }>;
   // Daily Schedule
   saveDailySchedule(options: {
     enabled: boolean;
@@ -487,6 +507,89 @@ export async function openAppSettings(): Promise<void> {
   } catch (err) {
     console.warn('[Voco] Could not open app settings:', err);
   }
+}
+
+/**
+ * Attempts OEM-specific Autostart settings (ColorOS/Oppo/Realme/Vivo/Xiaomi/Huawei)
+ * and falls back safely to standard Android App Settings.
+ */
+export async function openAutostartSettings(): Promise<{ opened: boolean; usedFallback: boolean }> {
+  if (!Capacitor.isNativePlatform()) return { opened: false, usedFallback: true };
+  try {
+    if (typeof VocoScheduler.openAutostartSettings === 'function') {
+      const res = await VocoScheduler.openAutostartSettings();
+      return { opened: Boolean(res?.opened ?? true), usedFallback: Boolean(res?.usedFallback) };
+    }
+  } catch (err) {
+    console.warn('[Voco] Autostart intent fallback:', err);
+  }
+  await openAppSettings();
+  return { opened: true, usedFallback: true };
+}
+
+export interface MorningReliabilityStatus {
+  scheduleEnabled: boolean;
+  lastFiredAt: number;
+  lastFiredSource: string;
+  nextScheduledAt: number;
+  scheduledCount: number;
+  todayNoteStatus: 'read' | 'posted' | 'missed_recovered' | 'waiting' | 'paused' | 'off';
+  todayDate: string;
+  lastPostedDate: string;
+  lastReadDate: string;
+  unread: boolean;
+  unreadDate: string;
+  exactAlarmGranted: boolean;
+  notificationsEnabled: boolean;
+  channelBlockedOrLowered: boolean;
+  channelImportance: number;
+  batteryUnrestricted: boolean;
+  manufacturer: string;
+}
+
+export async function getMorningReliabilityStatus(): Promise<MorningReliabilityStatus | null> {
+  if (!Capacitor.isNativePlatform()) return null;
+  try {
+    if (typeof VocoScheduler.getMorningReliabilityStatus === 'function') {
+      const res = await VocoScheduler.getMorningReliabilityStatus();
+      const allowedStatuses = new Set(['read', 'posted', 'missed_recovered', 'waiting', 'paused', 'off']);
+      const normalizedStatus = allowedStatuses.has(res.todayNoteStatus)
+        ? (res.todayNoteStatus as MorningReliabilityStatus['todayNoteStatus'])
+        : 'waiting';
+      return {
+        scheduleEnabled: Boolean(res.scheduleEnabled),
+        lastFiredAt: Number(res.lastFiredAt) || 0,
+        lastFiredSource: res.lastFiredSource || '',
+        nextScheduledAt: Number(res.nextScheduledAt) || 0,
+        scheduledCount: Number(res.scheduledCount) || 0,
+        todayNoteStatus: normalizedStatus,
+        todayDate: res.todayDate || '',
+        lastPostedDate: res.lastPostedDate || '',
+        lastReadDate: res.lastReadDate || '',
+        unread: Boolean(res.unread),
+        unreadDate: res.unreadDate || '',
+        exactAlarmGranted: Boolean(res.exactAlarmGranted),
+        notificationsEnabled: Boolean(res.notificationsEnabled),
+        channelBlockedOrLowered: Boolean(res.channelBlockedOrLowered),
+        channelImportance: Number(res.channelImportance) || 0,
+        batteryUnrestricted: Boolean(res.batteryUnrestricted),
+        manufacturer: res.manufacturer || '',
+      };
+    }
+  } catch (err) {
+    console.warn('[Voco] getMorningReliabilityStatus note:', err);
+  }
+  return null;
+}
+
+export const AUTOSTART_PROMPT_DISMISSED_KEY = 'voco_autostart_prompt_dismissed';
+
+export function isAutostartPromptDismissed(): boolean {
+  return getStorageItem(AUTOSTART_PROMPT_DISMISSED_KEY) === 'true';
+}
+
+export function dismissAutostartPrompt(): void {
+  setStorageItem(AUTOSTART_PROMPT_DISMISSED_KEY, 'true');
 }
 
 /**

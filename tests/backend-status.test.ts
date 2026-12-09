@@ -314,4 +314,25 @@ describe('Frontend Backend Status Handling — All 6 Core Scenarios', () => {
     expect(result.lastCheckedAt).toBe(fixedNow);
     expect(result.lastPingAt).toBe('2026-11-21T18:00:00.000Z');
   });
+
+  it('singleAttempt mode makes at most one /api/status request and reports waking on 503', async () => {
+    globalThis.fetch = vi.fn().mockResolvedValue({
+      ok: false,
+      status: 503,
+    });
+
+    const result = await checkBackendStatus(undefined, { singleAttempt: true, timeoutMs: 4000 });
+    expect(globalThis.fetch).toHaveBeenCalledTimes(1);
+    expect(result.state).toBe('waking');
+    expect(result.reachable).toBe(false);
+  });
+
+  it('singleAttempt mode reports unavailable on network rejection without retry loop', async () => {
+    globalThis.fetch = vi.fn().mockRejectedValue(new TypeError('Failed to fetch'));
+
+    const result = await checkBackendStatus(undefined, { singleAttempt: true, timeoutMs: 4000 });
+    expect(globalThis.fetch).toHaveBeenCalledTimes(1);
+    expect(result.state).toBe('unavailable');
+    expect(result.reachable).toBe(false);
+  });
 });

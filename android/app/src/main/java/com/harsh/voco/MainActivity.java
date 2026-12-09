@@ -50,6 +50,6 @@ public class MainActivity extends BridgeActivity {
         if (VocoAlarmScheduler.isStrictMode(this) && VocoAlarmScheduler.isRemindersEnabled(this)) {
             VocoAlarmScheduler.reconcileStrictNotifications(this);
         }
-        VocoAlarmScheduler.reconcileMorningNoteNotification(this);
+        VocoAlarmScheduler.ensureMorningState(this, "app_resume");
     }
 }

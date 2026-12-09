@@ -50,6 +50,7 @@ public class VocoStrictReminderService extends Service {
     @Override
     public int onStartCommand(Intent intent, int flags, int startId) {
         Log.d(TAG, "VocoStrictReminderService onStartCommand called (startId=" + startId + ")");
+        VocoAlarmScheduler.ensureMorningState(this, "fgs_start");
 
         if (!VocoAlarmScheduler.isStrictMode(this)) {
             Log.d(TAG, "Strict mode disabled. Stopping VocoStrictReminderService.");

@@ -40,6 +40,7 @@ export interface RemindersSubPageProps {
   strictMode: boolean;
   onToggleStrictMode?: (enabled: boolean) => Promise<void>;
   reminderPoolCount?: number;
+  refreshNonce?: number;
   onBack: () => void;
 }
 
@@ -63,6 +64,7 @@ export const RemindersSubPage: React.FC<RemindersSubPageProps> = ({
   strictMode,
   onToggleStrictMode,
   reminderPoolCount,
+  refreshNonce = 0,
   onBack,
 }) => {
   const [strictCounts, setStrictCounts] = useState<StrictCountsState>(() =>
@@ -122,7 +124,7 @@ export const RemindersSubPage: React.FC<RemindersSubPageProps> = ({
     return () => {
       clearInterval(poll);
     };
-  }, [isActiveTab, isVisible, strictMode, remindersActive, reminderPoolCount, refreshStrictCounts]);
+  }, [isActiveTab, isVisible, strictMode, remindersActive, reminderPoolCount, refreshNonce, refreshStrictCounts]);
 
   return (
     <div className="space-y-4 animate-fade-in">

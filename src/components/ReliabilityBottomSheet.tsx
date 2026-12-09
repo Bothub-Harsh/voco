@@ -16,6 +16,8 @@ import {
   openExactAlarmSettings,
   openBatterySettings,
   openAppSettings,
+  openAutostartSettings,
+  getMorningReliabilityStatus,
 } from '../services/notifications';
 
 interface ReliabilityBottomSheetProps {
@@ -29,15 +31,22 @@ export const ReliabilityBottomSheet: React.FC<ReliabilityBottomSheetProps> = ({
 }) => {
   const [notifStatus, setNotifStatus] = useState<'granted' | 'denied' | 'prompt'>('prompt');
   const [exactStatus, setExactStatus] = useState<'granted' | 'prompt' | 'unsupported'>('prompt');
+  const [batteryUnrestricted, setBatteryUnrestricted] = useState<boolean>(false);
+  const [channelBlocked, setChannelBlocked] = useState<boolean>(false);
 
   const refreshPermissions = useCallback(async () => {
     try {
-      const [nPerm, ePerm] = await Promise.all([
+      const [nPerm, ePerm, rel] = await Promise.all([
         checkNotificationPermission(),
         checkExactAlarmPermission(),
+        getMorningReliabilityStatus(),
       ]);
       setNotifStatus(nPerm);
       setExactStatus(ePerm);
+      if (rel) {
+        setBatteryUnrestricted(rel.batteryUnrestricted);
+        setChannelBlocked(rel.channelBlockedOrLowered);
+      }
     } catch {
       // Fallback
     }
@@ -96,8 +105,9 @@ export const ReliabilityBottomSheet: React.FC<ReliabilityBottomSheetProps> = ({
   };
 
   const isNative = isNativeApp();
-  const notifOk = notifStatus === 'granted';
+  const notifOk = notifStatus === 'granted' && !channelBlocked;
   const exactOk = !isNative || exactStatus === 'granted';
+  const batteryOk = !isNative || batteryUnrestricted;
 
   return (
     <BottomSheet
@@ -210,9 +220,20 @@ export const ReliabilityBottomSheet: React.FC<ReliabilityBottomSheetProps> = ({
         </div>
 
         {/* ── Step 3: Battery Unrestricted ── */}
-        <div className="p-3 rounded-card border border-voco-border-subtle bg-voco-surface transition-all flex items-center justify-between">
+        <div
+          className="p-3 rounded-card border transition-all flex items-center justify-between bg-voco-surface"
+          style={{
+            borderColor: batteryOk ? 'var(--voco-border-subtle)' : 'var(--voco-accent-border)',
+          }}
+        >
           <div className="flex items-center space-x-3 min-w-0 pr-2">
-            <div className="w-8 h-8 rounded-control flex items-center justify-center shrink-0 bg-voco-info-soft text-voco-info">
+            <div
+              className={`w-8 h-8 rounded-control flex items-center justify-center shrink-0 ${
+                batteryOk
+                  ? 'bg-voco-success-soft text-voco-success'
+                  : 'bg-voco-info-soft text-voco-info'
+              }`}
+            >
               <BatteryCharging className="w-4 h-4" />
             </div>
             <div className="min-w-0">
@@ -227,14 +248,21 @@ export const ReliabilityBottomSheet: React.FC<ReliabilityBottomSheetProps> = ({
 
           <div className="shrink-0">
             {isNative ? (
-              <button
-                type="button"
-                onClick={handleFixBattery}
-                className="min-h-[44px] px-3.5 py-2 rounded-control text-xs font-bold transition-all border border-voco-border bg-voco-card hover:bg-voco-hover text-voco-primary shadow-card active:scale-95 cursor-pointer flex items-center space-x-1"
-              >
-                <span>Fix</span>
-                <ExternalLink className="w-3 h-3 ml-0.5 opacity-70" />
-              </button>
+              batteryOk ? (
+                <span className="inline-flex items-center space-x-1 px-2.5 py-1 rounded-pill text-[11px] font-bold bg-voco-success-soft text-voco-success border border-voco-success/35">
+                  <CheckCircle2 className="w-3.5 h-3.5" />
+                  <span>OK</span>
+                </span>
+              ) : (
+                <button
+                  type="button"
+                  onClick={handleFixBattery}
+                  className="min-h-[44px] px-3.5 py-2 rounded-control text-xs font-bold transition-all border border-voco-border bg-voco-card hover:bg-voco-hover text-voco-primary shadow-card active:scale-95 cursor-pointer flex items-center space-x-1"
+                >
+                  <span>Fix</span>
+                  <ExternalLink className="w-3 h-3 ml-0.5 opacity-70" />
+                </button>
+              )
             ) : (
               <span className="text-[10px] text-voco-muted font-medium">Browser</span>
             )}
@@ -251,13 +279,23 @@ export const ReliabilityBottomSheet: React.FC<ReliabilityBottomSheetProps> = ({
             </div>
           </div>
           {isNative && (
-            <div className="pt-0.5 flex justify-end">
+            <div className="pt-0.5 flex flex-wrap justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => {
+                  void openAutostartSettings();
+                }}
+                className="min-h-[44px] px-3 text-[11px] font-bold rounded-control bg-voco-accent text-voco-on-accent hover:bg-voco-accent-hover inline-flex items-center space-x-1 cursor-pointer shadow-card"
+              >
+                <span>Open Autostart</span>
+                <ExternalLink className="w-3 h-3" />
+              </button>
               <button
                 type="button"
                 onClick={openAppSettings}
                 className="min-h-[44px] px-2.5 text-[11px] font-bold underline hover:opacity-80 inline-flex items-center space-x-1 cursor-pointer text-voco-accent rounded-control"
               >
-                <span>Open App Settings</span>
+                <span>App Settings</span>
                 <ExternalLink className="w-3 h-3" />
               </button>
             </div>

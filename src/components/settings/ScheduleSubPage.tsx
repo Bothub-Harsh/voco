@@ -1,4 +1,4 @@
-import React, { Suspense, lazy, useState } from 'react';
+import React, { Suspense, lazy, useCallback, useEffect, useState } from 'react';
 import { createPortal } from 'react-dom';
 import {
   Calendar,
@@ -10,14 +10,23 @@ import {
   Info,
   RotateCcw,
   BatteryCharging,
+  ShieldAlert,
+  Clock,
+  ExternalLink,
 } from 'lucide-react';
 import type { DailyScheduleConfig, WordSection } from '../../types';
+import { MORNING_IMAGES_UPDATED_EVENT } from '../../db/indexedDb';
 import { formatReminderSectionsSummary } from '../../services/reminderSelection';
 import {
   computeDailyScheduleStatus,
   isOvernightWindow,
   formatTime12h,
   DAY_CHIPS,
+  getMorningReliabilityStatus,
+  openAutostartSettings,
+  isAutostartPromptDismissed,
+  dismissAutostartPrompt,
+  type MorningReliabilityStatus,
 } from '../../services/notifications';
 import { ReliabilityBottomSheet } from '../ReliabilityBottomSheet';
 import { MorningNoteImagesSettings } from '../MorningNoteImagesSettings';
@@ -49,6 +58,7 @@ export interface ScheduleSubPageProps {
   onToggleMorningNoteShuffle: (shuffle: boolean) => void;
   onSaveMorningNote: (newTitle?: string, newText?: string) => void;
   onResetMorningNote: () => void;
+  refreshNonce?: number;
   onBack: () => void;
 }
 
@@ -77,10 +87,90 @@ export const ScheduleSubPage: React.FC<ScheduleSubPageProps> = ({
   onToggleMorningNoteShuffle,
   onSaveMorningNote,
   onResetMorningNote,
+  refreshNonce = 0,
   onBack,
 }) => {
   const [showBatteryGuide, setShowBatteryGuide] = useState(false);
   const [showMorningNotePreview, setShowMorningNotePreview] = useState(false);
+  const [reliability, setReliability] = useState<MorningReliabilityStatus | null>(null);
+  const [autostartDismissed, setAutostartDismissed] = useState<boolean>(() =>
+    isAutostartPromptDismissed()
+  );
+
+  const refreshReliability = useCallback(async () => {
+    if (!native) return;
+    const status = await getMorningReliabilityStatus();
+    if (status) setReliability(status);
+  }, [native]);
+
+  useEffect(() => {
+    void refreshReliability();
+    const timer = setTimeout(() => {
+      void refreshReliability();
+    }, 350);
+    return () => clearTimeout(timer);
+  }, [
+    refreshReliability,
+    scheduleConfig.enabled,
+    scheduleConfig.startTime,
+    scheduleConfig.endTime,
+    scheduleConfig.days,
+    scheduleConfig.notifyOnStartEnd,
+    refreshNonce,
+  ]);
+
+  useEffect(() => {
+    if (refreshNonce > 0) {
+      window.dispatchEvent(new CustomEvent(MORNING_IMAGES_UPDATED_EVENT));
+    }
+  }, [refreshNonce]);
+
+  useEffect(() => {
+    if (!native) return;
+    const onFocusOrVisible = () => {
+      if (document.visibilityState === 'visible') {
+        void refreshReliability();
+      }
+    };
+    window.addEventListener('focus', onFocusOrVisible);
+    document.addEventListener('visibilitychange', onFocusOrVisible);
+    return () => {
+      window.removeEventListener('focus', onFocusOrVisible);
+      document.removeEventListener('visibilitychange', onFocusOrVisible);
+    };
+  }, [native, refreshReliability]);
+
+  const formatDateTimeShort = (ms: number): string => {
+    if (!ms || ms <= 0) return 'Never';
+    try {
+      return new Intl.DateTimeFormat(undefined, {
+        month: 'short',
+        day: 'numeric',
+        hour: 'numeric',
+        minute: '2-digit',
+      }).format(new Date(ms));
+    } catch {
+      return new Date(ms).toLocaleString();
+    }
+  };
+
+  const todayNoteLabel = (() => {
+    const code = reliability?.todayNoteStatus;
+    if (code === 'read') return 'Read';
+    if (code === 'posted') return 'Posted';
+    if (code === 'missed_recovered') return 'Missed-recovered';
+    if (code === 'paused') return 'Paused';
+    if (code === 'off' || !scheduleConfig.enabled) return 'Off';
+    return 'Waiting';
+  })();
+
+  const reliabilityWarnings: string[] = [];
+  if (native && reliability) {
+    if (!reliability.notificationsEnabled) reliabilityWarnings.push('Notifications off');
+    if (reliability.channelBlockedOrLowered) reliabilityWarnings.push('Morning channel blocked/low');
+    if (!reliability.exactAlarmGranted) reliabilityWarnings.push('Exact alarms off');
+    if (!reliability.batteryUnrestricted) reliabilityWarnings.push('Battery restricted');
+  }
 
   const scheduleStatus = computeDailyScheduleStatus(scheduleConfig, new Date(), remindersActive);
   const isOvernight = isOvernightWindow(scheduleConfig.startTime, scheduleConfig.endTime);
@@ -474,6 +564,127 @@ export const ScheduleSubPage: React.FC<ScheduleSubPageProps> = ({
           </button>
         </div>
       </div>
+
+      {/* ── Morning Note Reliability Status ── */}
+      <div
+        data-testid="daily-schedule-reliability-card"
+        className="p-3.5 rounded-card border border-voco-subtle bg-voco-card shadow-card transition-all space-y-2.5"
+      >
+        <div className="flex items-center justify-between gap-2">
+          <div className="flex items-center space-x-2 min-w-0">
+            <Clock className="w-4 h-4 text-voco-accent shrink-0" />
+            <h4 className="text-xs font-bold text-voco-primary truncate">
+              Reliability status
+            </h4>
+          </div>
+          <span
+            data-testid="morning-reliability-today-badge"
+            className={`inline-flex items-center px-2 py-0.5 rounded-pill text-[10px] font-bold border shrink-0 ${
+              todayNoteLabel === 'Read'
+                ? 'bg-voco-success-soft text-voco-success border-voco-success/30'
+                : todayNoteLabel === 'Posted'
+                  ? 'bg-voco-info-soft text-voco-info border-voco-info/30'
+                  : todayNoteLabel === 'Missed-recovered'
+                    ? 'bg-voco-warning-soft text-voco-warning border-voco-warning/30'
+                    : 'bg-voco-surface text-voco-secondary border-voco-border'
+            }`}
+          >
+            Today&apos;s note: {todayNoteLabel}
+          </span>
+        </div>
+
+        <div
+          data-testid="morning-reliability-times"
+          className="text-[11px] text-voco-secondary space-y-1 leading-snug"
+        >
+          <p className="truncate">
+            <span className="text-voco-muted">Last fired:</span>{' '}
+            <strong className="font-semibold text-voco-primary">
+              {reliability ? formatDateTimeShort(reliability.lastFiredAt) : 'Never'}
+            </strong>
+          </p>
+          <p className="truncate">
+            <span className="text-voco-muted">Next scheduled:</span>{' '}
+            <strong className="font-semibold text-voco-primary">
+              {reliability && reliability.nextScheduledAt > 0
+                ? formatDateTimeShort(reliability.nextScheduledAt)
+                : scheduleConfig.enabled
+                  ? formatTime12h(scheduleConfig.startTime)
+                  : 'Off'}
+            </strong>
+            {reliability && reliability.scheduledCount > 0 && (
+              <span className="text-voco-muted">
+                {' '}({reliability.scheduledCount} {reliability.scheduledCount === 1 ? 'day' : 'days'} set)
+              </span>
+            )}
+          </p>
+        </div>
+
+        {reliabilityWarnings.length > 0 && (
+          <div
+            data-testid="morning-reliability-warning"
+            className="p-2.5 rounded-control border border-voco-warning/35 bg-voco-warning-soft text-voco-warning flex items-center justify-between gap-2"
+          >
+            <div className="flex items-start space-x-2 min-w-0">
+              <ShieldAlert className="w-4 h-4 shrink-0 mt-0.5" />
+              <span className="text-[11px] font-medium leading-snug">
+                Needs attention: {reliabilityWarnings.join(', ')}
+              </span>
+            </div>
+            <button
+              type="button"
+              onClick={() => setShowBatteryGuide(true)}
+              className="min-h-[44px] px-2.5 text-[11px] font-bold underline shrink-0 cursor-pointer"
+            >
+              Fix
+            </button>
+          </div>
+        )}
+      </div>
+
+      {/* ── One-Time ColorOS / OEM Autostart Prompt ── */}
+      {native && !autostartDismissed && (
+        <div
+          data-testid="autostart-prompt-card"
+          className="p-3.5 rounded-card border border-voco-accent-border bg-voco-accent-soft space-y-2.5 transition-all"
+        >
+          <div className="flex items-start space-x-2.5">
+            <Info className="w-4 h-4 text-voco-accent shrink-0 mt-0.5" />
+            <div className="space-y-1 min-w-0">
+              <h4 className="text-xs font-bold text-voco-primary">
+                Turn on Autostart for Oppo / Realme (ColorOS)
+              </h4>
+              <p className="text-[11px] text-voco-secondary leading-relaxed">
+                ColorOS and similar battery savers stop morning alarms after overnight sleep unless Voco has Autostart allowed.
+              </p>
+            </div>
+          </div>
+          <div className="flex flex-wrap items-center justify-end gap-2">
+            <button
+              type="button"
+              data-testid="autostart-dismiss-btn"
+              onClick={() => {
+                dismissAutostartPrompt();
+                setAutostartDismissed(true);
+              }}
+              className="min-h-[44px] px-3 py-2 rounded-control border border-voco-border bg-voco-surface text-voco-secondary text-xs font-semibold hover:bg-voco-hover cursor-pointer"
+            >
+              Got it
+            </button>
+            <button
+              type="button"
+              data-testid="autostart-enable-btn"
+              onClick={() => {
+                void openAutostartSettings();
+              }}
+              className="min-h-[44px] px-3.5 py-2 rounded-control bg-voco-accent hover:bg-voco-accent-hover text-voco-on-accent text-xs font-bold inline-flex items-center space-x-1.5 shadow-card cursor-pointer"
+            >
+              <span>Enable Autostart</span>
+              <ExternalLink className="w-3.5 h-3.5" />
+            </button>
+          </div>
+        </div>
+      )}
 
       {/* ── Short Reliability Row (Opens Bottom Sheet, No Inline Paragraph) ── */}
       {native && (

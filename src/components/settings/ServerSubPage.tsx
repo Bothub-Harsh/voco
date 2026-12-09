@@ -56,7 +56,9 @@ export const ServerSubPage: React.FC<ServerSubPageProps> = ({
 
   const isChecking = backendStatus?.state === 'checking';
   const isWaking = backendStatus?.state === 'waking';
-  const isDown = backendStatus?.state === 'down';
+  const isDown =
+    backendStatus?.state === 'down' ||
+    (backendStatus?.state === 'unavailable' && backendStatus.reachable === false);
   const isOffline = !isOnline || backendStatus?.state === 'offline';
   const isAiProblem = backendStatus?.state === 'ai_problem';
 

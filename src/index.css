@@ -143,8 +143,8 @@ button,
 }
 
 /* Shared full-width content bottom clearance when floating navs are active */
-[data-style="soft-bento"] .slide-panel > div,
-[data-style="glass"] .slide-panel > div {
+[data-style="soft-bento"] .slide-panel .voco-ptr-content,
+[data-style="glass"] .slide-panel .voco-ptr-content {
   padding-bottom: calc(6.5rem + env(safe-area-inset-bottom, 0px)) !important;
 }
 
@@ -514,7 +514,21 @@ html.dark ::-webkit-scrollbar-thumb:hover {
   animation: flashcardSlideFromLeft 200ms cubic-bezier(0.22, 1, 0.36, 1) both;
 }
 
+@keyframes vocoPtrSpin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+.voco-ptr-spinning {
+  animation: vocoPtrSpin 0.8s linear infinite;
+}
+
 @media (prefers-reduced-motion: reduce) {
+  .voco-ptr-spinning {
+    animation: none !important;
+    opacity: 0.78;
+  }
   .animate-fade-in,
   .animate-fade-in-up,
   .animate-scale-in,

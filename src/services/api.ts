@@ -235,15 +235,23 @@ let inFlightStatusCheck: Promise<BackendStatus> | null = null;
  * 8. Exits immediately on success or permanent client error (4xx); limits total retries to 3;
  *    never enters an infinite loop; completely non-blocking for local features.
  */
+export interface CheckBackendStatusOptions {
+  /** When true, performs at most one /api/status call without multi-attempt retry loop. */
+  singleAttempt?: boolean;
+  /** Override request timeout in milliseconds (used when singleAttempt is true). */
+  timeoutMs?: number;
+}
+
 export async function checkBackendStatus(
-  onStateChange?: (status: BackendStatus) => void
+  onStateChange?: (status: BackendStatus) => void,
+  options?: CheckBackendStatusOptions
 ): Promise<BackendStatus> {
   if (inFlightStatusCheck) {
     return inFlightStatusCheck;
   }
   inFlightStatusCheck = (async () => {
     try {
-      return await executeCheckBackendStatus(onStateChange);
+      return await executeCheckBackendStatus(onStateChange, options);
     } finally {
       inFlightStatusCheck = null;
     }
@@ -252,9 +260,11 @@ export async function checkBackendStatus(
 }
 
 async function executeCheckBackendStatus(
-  onStateChange?: (status: BackendStatus) => void
+  onStateChange?: (status: BackendStatus) => void,
+  options?: CheckBackendStatusOptions
 ): Promise<BackendStatus> {
   const checkStartTime = typeof performance !== 'undefined' && performance.now ? performance.now() : Date.now();
+  const singleAttempt = Boolean(options?.singleAttempt);
 
   // Check if browser/device is offline
   if (typeof navigator !== 'undefined' && navigator.onLine === false) {
@@ -282,13 +292,20 @@ async function executeCheckBackendStatus(
   onStateChange?.(checkingStatus);
 
   const base = getApiBaseUrl();
-  const maxAttempts = 3;
+  const maxAttempts = singleAttempt ? 1 : 3;
 
   for (let attempt = 1; attempt <= maxAttempts; attempt++) {
     // Attempt 1: 12s timeout (fast check for warm server).
     // Attempt 2: 40s timeout (allows container cold start to complete).
     // Attempt 3: 25s timeout (final grace attempt).
-    const timeoutMs = attempt === 1 ? 12000 : attempt === 2 ? 40000 : 25000;
+    const timeoutMs =
+      singleAttempt && typeof options?.timeoutMs === 'number' && options.timeoutMs > 0
+        ? options.timeoutMs
+        : attempt === 1
+          ? 12000
+          : attempt === 2
+            ? 40000
+            : 25000;
 
     if (attempt > 1) {
       // Notify caller that backend is waking up
@@ -320,6 +337,18 @@ async function executeCheckBackendStatus(
       if (res.status === 502 || res.status === 503 || res.status === 504) {
         if (attempt < maxAttempts) {
           continue;
+        }
+        if (singleAttempt) {
+          const wakingStatus: BackendStatus = {
+            configured: false,
+            model: 'unknown',
+            message: 'Backend is waking up...',
+            reachable: false,
+            state: 'waking',
+            lastCheckedAt: Date.now(),
+          };
+          onStateChange?.(wakingStatus);
+          return wakingStatus;
         }
       }
 
@@ -378,7 +407,7 @@ async function executeCheckBackendStatus(
       };
       onStateChange?.(connectedStatus);
       return connectedStatus;
-    } catch {
+    } catch (err) {
       clearTimeout(timeoutId);
 
       // If device went offline during the check
@@ -393,6 +422,20 @@ async function executeCheckBackendStatus(
         };
         onStateChange?.(offlineStatus);
         return offlineStatus;
+      }
+
+      const isAborted = err instanceof Error && err.name === 'AbortError';
+      if (singleAttempt && isAborted) {
+        const wakingStatus: BackendStatus = {
+          configured: false,
+          model: 'unknown',
+          message: 'Backend is waking up...',
+          reachable: false,
+          state: 'waking',
+          lastCheckedAt: Date.now(),
+        };
+        onStateChange?.(wakingStatus);
+        return wakingStatus;
       }
 
       // If timeout or network failure, continue to next attempt if available

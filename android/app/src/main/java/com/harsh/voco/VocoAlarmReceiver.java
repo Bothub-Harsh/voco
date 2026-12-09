@@ -166,12 +166,14 @@ public class VocoAlarmReceiver extends BroadcastReceiver {
         // ── Daily Schedule Triggers ──
         if (VocoAlarmScheduler.ACTION_SCHEDULE_START.equals(action)) {
             Log.d(TAG, "VocoAlarmReceiver: Received ACTION_SCHEDULE_START");
-            VocoAlarmScheduler.handleScheduleStart(context);
+            VocoAlarmScheduler.logMorningDebug(context, "RECEIVER_TRIGGERED: ACTION_SCHEDULE_START");
+            VocoAlarmScheduler.handleScheduleStart(context, intent);
             return;
         }
 
         if (VocoAlarmScheduler.ACTION_SCHEDULE_END.equals(action)) {
             Log.d(TAG, "VocoAlarmReceiver: Received ACTION_SCHEDULE_END");
+            VocoAlarmScheduler.logMorningDebug(context, "RECEIVER_TRIGGERED: ACTION_SCHEDULE_END");
             VocoAlarmScheduler.handleScheduleEnd(context);
             return;
         }
@@ -194,8 +196,8 @@ public class VocoAlarmReceiver extends BroadcastReceiver {
         int intervalMins = prefs.getInt(VocoAlarmScheduler.KEY_INTERVAL, 5);
         if (intervalMins < 1) intervalMins = 1;
 
-        // Reconcile morning note notification if unread
-        VocoAlarmScheduler.reconcileMorningNoteNotification(context);
+        // Ensure Morning Note 7-day alarms & missed-window recovery stay healthy on reminder ticks
+        VocoAlarmScheduler.ensureMorningState(context, "reminder_tick");
 
         // ── Strict Reminder Mode Check ──
         if (VocoAlarmScheduler.isStrictMode(context)) {

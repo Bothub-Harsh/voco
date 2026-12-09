@@ -99,6 +99,8 @@ import {
 } from './services/reminderSelection';
 import { getCurrentTheme, toggleTheme, setTheme as setGlobalTheme, type ThemeId } from './services/theme';
 import { getCurrentStyle, setStyle as setGlobalStyle, type StyleId } from './services/style';
+import { PullToRefresh } from './components/PullToRefresh';
+import type { PullToRefreshOutcome } from './hooks/usePullToRefresh';
 import { CheckCircle2 } from 'lucide-react';
 
 const QuizScreen = lazy(() => import('./components/QuizScreen'));
@@ -290,6 +292,9 @@ export function App() {
   const [reminderPool, setReminderPool] = useState<VocabularyWord[]>([]);
   const [reminderSheetMode, setReminderSheetMode] = useState<ReminderSheetMode | null>(null);
   const [showMorningNote, setShowMorningNote] = useState<boolean>(false);
+  const [isInitialized, setIsInitialized] = useState<boolean>(false);
+  const [isSavedSelectionActive, setIsSavedSelectionActive] = useState<boolean>(false);
+  const [settingsRefreshNonce, setSettingsRefreshNonce] = useState<number>(0);
   const isStartingRemindersRef = useRef<boolean>(false);
   const initializedRef = useRef<boolean>(false);
   const lastDataRefreshAtRef = useRef<number>(0);
@@ -302,6 +307,10 @@ export function App() {
     setWordSectionMap(snap.wordSectionMap);
     setSelectedReminderSectionIds(snap.selectedReminderSectionIds);
     setReminderPool(snap.reminderPool);
+    setActiveSectionId((prev) => {
+      if (prev === ALL_WORDS_SECTION_ID) return prev;
+      return snap.sections.some((s) => s.id === prev) ? prev : ALL_WORDS_SECTION_ID;
+    });
   }, []);
 
   const refreshVocabularyState = useCallback(
@@ -808,6 +817,7 @@ export function App() {
 
       lastDataRefreshAtRef.current = Date.now();
       initializedRef.current = true;
+      setIsInitialized(true);
       applyVocabularySnapshot(snap);
       setStorageStatus({
         state: 'saved',
@@ -1565,10 +1575,108 @@ export function App() {
     await checkBackendStatus(setBackendStatus);
   }, []);
 
+  const syncNativeReminderStatus = useCallback(async () => {
+    if (!isNativeApp()) return;
+    try {
+      const [nativeStatus, nativeStrict] = await Promise.all([
+        getNativeReminderStatus(),
+        syncStrictModeFromNative(),
+      ]);
+      if (typeof nativeStrict === 'boolean' && nativeStrict !== strictModeRef.current) {
+        setStrictMode(nativeStrict);
+      }
+      if (nativeStatus) {
+        if (nativeStatus.active) {
+          persistRemindersActive(true);
+          if (!remindersActiveRef.current) {
+            setRemindersActiveState(true);
+          }
+          if (nativeStatus.intervalMinutes && nativeStatus.intervalMinutes !== reminderIntervalRef.current) {
+            setReminderInterval(nativeStatus.intervalMinutes);
+            setSavedReminderInterval(nativeStatus.intervalMinutes);
+          }
+          if (nativeStatus.nextTrigger && nativeStatus.nextTrigger > Date.now()) {
+            setNextReminderTimestamp(nativeStatus.nextTrigger);
+          }
+        } else {
+          persistRemindersActive(false);
+          if (remindersActiveRef.current) {
+            setRemindersActiveState(false);
+          }
+          setNextReminderTimestamp(null);
+        }
+      }
+    } catch (e) {
+      console.warn('[Voco] Native status check note:', e);
+    }
+  }, []);
+
+  const refreshAllForTab = useCallback(
+    async (tab: TabId): Promise<PullToRefreshOutcome | void> => {
+      const nowOnline = typeof navigator === 'undefined' ? true : navigator.onLine;
+      setIsOnline(nowOnline);
+
+      const savedScrollTop = tab === 'saved' ? (savedPanelRef.current?.scrollTop ?? 0) : 0;
+
+      const [snap] = await Promise.all([
+        refreshVocabularyState(),
+        syncNativeReminderStatus(),
+        checkNotificationPermissionAsync()
+          .then((perm) => setPermission((prev) => (prev === perm ? prev : perm)))
+          .catch(() => {}),
+      ]);
+
+      if (snap && isNativeApp()) {
+        // Skips native bridge automatically when reminder pool hash matches last sync
+        syncWordsWithNativeScheduler(snap.reminderPool).catch(() => {});
+      }
+
+      if (tab === 'saved' && savedPanelRef.current && savedPanelRef.current.scrollTop !== savedScrollTop) {
+        savedPanelRef.current.scrollTop = savedScrollTop;
+      }
+
+      if (tab === 'settings') {
+        setSettingsRefreshNonce((n) => n + 1);
+      }
+
+      if (!nowOnline) {
+        setBackendStatus({
+          configured: false,
+          model: 'unknown',
+          message: 'No internet connection. Please check your network.',
+          reachable: false,
+          state: 'unavailable',
+          lastCheckedAt: Date.now(),
+        });
+        return {
+          notice: 'Server unreachable, local data refreshed',
+          tone: 'warning',
+        };
+      }
+
+      const status = await checkBackendStatus(setBackendStatus, {
+        singleAttempt: true,
+        timeoutMs: tab === 'saved' ? 4000 : 11000,
+      });
+
+      if (!status.reachable && status.state !== 'waking') {
+        return {
+          notice: 'Server unreachable, local data refreshed',
+          tone: 'warning',
+        };
+      }
+    },
+    [refreshVocabularyState, syncNativeReminderStatus]
+  );
+
   // ─── Swipe Navigation ───
   // Keep active tab index in a ref for touch handlers (avoids stale closures)
   const activeTabIndexRef = useRef<number>(TABS.indexOf('add'));
   const slideViewportRef = useRef<HTMLDivElement>(null);
+  const addPanelRef = useRef<HTMLDivElement>(null);
+  const savedPanelRef = useRef<HTMLDivElement>(null);
+  const settingsPanelRef = useRef<HTMLDivElement>(null);
+  const isPullActiveRef = useRef<boolean>(false);
   const isProgrammaticAnimatingRef = useRef<boolean>(false);
   const animCleanupTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const animTransitionHandlerRef = useRef<((e: TransitionEvent) => void) | null>(null);
@@ -1680,6 +1788,11 @@ export function App() {
     const s = swipeState.current;
     if (!s.active) return;
 
+    if (isPullActiveRef.current) {
+      s.active = false;
+      return;
+    }
+
     const dx = e.touches[0].clientX - s.startX;
     const dy = e.touches[0].clientY - s.startY;
     const adx = Math.abs(dx);
@@ -1751,6 +1864,29 @@ export function App() {
     [showMorningNote]
   );
 
+  const hasActiveOverlay = Boolean(
+    quizModalState ||
+      activeFlashcard ||
+      isGeneratingStory ||
+      storyResult !== null ||
+      storyError !== null ||
+      practicePickerContext ||
+      flashcardPracticeSession ||
+      showMorningNote ||
+      reminderSheetMode !== null
+  );
+
+  const handlePullActiveChange = useCallback((active: boolean) => {
+    isPullActiveRef.current = active;
+  }, []);
+
+  const isPagerGestureBlocking = useCallback(() => {
+    return (
+      isProgrammaticAnimatingRef.current ||
+      (swipeState.current.active && swipeState.current.directionLocked && swipeState.current.isHorizontal)
+    );
+  }, []);
+
   return (
     <div className="h-full h-[100dvh] bg-voco-page flex flex-col font-sans text-voco-primary safe-left safe-right transition-colors duration-300 overflow-hidden w-full relative">
       <Header
@@ -1776,8 +1912,16 @@ export function App() {
           style={{ transform: `translateX(-${TABS.indexOf(activeTab) * (100 / 3)}%)` }}
         >
           {/* ━━━ PANEL 1: ADD WORDS ━━━ */}
-          <div className="slide-panel">
-            <div className="max-w-2xl w-full mx-auto px-4 sm:px-6 pt-3 sm:pt-4 pb-6 sm:pb-8 space-y-3">
+          <div ref={addPanelRef} className="slide-panel">
+            <PullToRefresh
+              tabId="add"
+              scrollContainerRef={addPanelRef}
+              onRefresh={() => refreshAllForTab('add')}
+              enabled={isInitialized && activeTab === 'add' && !hasActiveOverlay}
+              onPullActiveChange={handlePullActiveChange}
+              isExternalGestureBlocking={isPagerGestureBlocking}
+              contentClassName="max-w-2xl w-full mx-auto px-4 sm:px-6 pt-3 sm:pt-4 pb-6 sm:pb-8 space-y-3"
+            >
               {/* Small Clean Success Message */}
               {successMessage && (
                 <div className="px-3.5 py-2.5 bg-voco-success-soft border border-voco-success/30 rounded-control text-voco-success text-xs font-semibold flex items-center space-x-2 shadow-xs transition-opacity">
@@ -1817,12 +1961,20 @@ export function App() {
                 intervalMinutes={reminderInterval}
                 onChangeInterval={handleChangeInterval}
               />
-            </div>
+            </PullToRefresh>
           </div>
 
           {/* ━━━ PANEL 2: SAVED WORDS ━━━ */}
-          <div className="slide-panel">
-            <div className="max-w-2xl w-full mx-auto px-4 sm:px-6 pt-3 sm:pt-4 pb-6 sm:pb-8">
+          <div ref={savedPanelRef} className="slide-panel">
+            <PullToRefresh
+              tabId="saved"
+              scrollContainerRef={savedPanelRef}
+              onRefresh={() => refreshAllForTab('saved')}
+              enabled={isInitialized && activeTab === 'saved' && !hasActiveOverlay && !isSavedSelectionActive}
+              onPullActiveChange={handlePullActiveChange}
+              isExternalGestureBlocking={isPagerGestureBlocking}
+              contentClassName="max-w-2xl w-full mx-auto px-4 sm:px-6 pt-3 sm:pt-4 pb-6 sm:pb-8"
+            >
               <WordList
                 words={words}
                 onOpenQuiz={(word) => openQuizForWord(word)}
@@ -1852,13 +2004,22 @@ export function App() {
                 onRemoveWordsFromSection={handleRemoveWordsFromSection}
                 onManageWordSections={handleManageWordSections}
                 wordSectionMap={wordSectionMap}
+                onSelectionModeChange={setIsSavedSelectionActive}
               />
-            </div>
+            </PullToRefresh>
           </div>
 
           {/* ━━━ PANEL 3: SETTINGS ━━━ */}
-          <div className="slide-panel">
-            <div className="max-w-2xl w-full mx-auto px-4 sm:px-6 pt-3 sm:pt-4 pb-24 sm:pb-28">
+          <div ref={settingsPanelRef} className="slide-panel">
+            <PullToRefresh
+              tabId="settings"
+              scrollContainerRef={settingsPanelRef}
+              onRefresh={() => refreshAllForTab('settings')}
+              enabled={isInitialized && activeTab === 'settings' && !hasActiveOverlay}
+              onPullActiveChange={handlePullActiveChange}
+              isExternalGestureBlocking={isPagerGestureBlocking}
+              contentClassName="max-w-2xl w-full mx-auto px-4 sm:px-6 pt-3 sm:pt-4 pb-24 sm:pb-28"
+            >
               <SettingsTab
                 isActiveTab={activeTab === 'settings'}
                 totalWords={words.length}
@@ -1893,8 +2054,9 @@ export function App() {
                 strictMode={strictMode}
                 onToggleStrictMode={handleToggleStrictMode}
                 reminderPoolCount={reminderPool.length}
+                refreshNonce={settingsRefreshNonce}
               />
-            </div>
+            </PullToRefresh>
           </div>
         </div>
       </div>
