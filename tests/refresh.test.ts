@@ -122,9 +122,9 @@ describe('Word Explanation and Refresh Feature Tests', () => {
       'Discrimination means treating someone unfairly or differently because of their identity.'
     );
     expect(session.options).toHaveLength(4);
-    // Correct index must match the refreshed meaning
+    // Correct index must match the refreshed meaning (sanitized for quiz options so word is not revealed)
     expect(session.options[session.correctIndex]).toBe(
-      'Discrimination means treating someone unfairly or differently because of their identity.'
+      'Treating someone unfairly or differently because of their identity.'
     );
   });
 

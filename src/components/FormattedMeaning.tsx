@@ -17,6 +17,8 @@ const TRIPLE_UNDERSCORE_REGEX = /_{3,}/g;
 const STRAY_ASTERISK_REGEX = /\*+/g;
 const STRAY_UNDERSCORE_REGEX = /_{2,}/g;
 const STRAY_BACKSLASH_REGEX = /\\/g;
+const QUIZ_BLANK_REGEX = /(?<!_)____(?!_)/g;
+const QUIZ_BLANK_SENTINEL = '\uE000';
 const REGEX_ESCAPE_CHARS = /[.*+?^${}()|[\]\\]/g;
 const BOLD_SEGMENT_REGEX = /(?:\*\*\s*([\s\S]+?)\s*\*\*|__\s*([\s\S]+?)\s*__)/g;
 
@@ -33,6 +35,7 @@ const targetRegexCache = new Map<string, RegExp>();
 function normalizeMarkdownText(raw: string): string {
   if (!raw) return '';
   return raw
+    .replace(QUIZ_BLANK_REGEX, QUIZ_BLANK_SENTINEL)
     .replace(ESCAPED_MD_REGEX, '$1')
     .replace(TRIPLE_ASTERISK_REGEX, '**')
     .replace(TRIPLE_UNDERSCORE_REGEX, '__');
@@ -47,7 +50,8 @@ function cleanStraySyntax(str: string): string {
   return str
     .replace(STRAY_ASTERISK_REGEX, '')
     .replace(STRAY_UNDERSCORE_REGEX, '')
-    .replace(STRAY_BACKSLASH_REGEX, '');
+    .replace(STRAY_BACKSLASH_REGEX, '')
+    .replace(/\uE000/g, '____');
 }
 
 function getTargetRegex(trimmedTarget: string): RegExp {
