@@ -30,10 +30,13 @@ import androidx.activity.OnBackPressedCallback;
 import androidx.annotation.NonNull;
 import androidx.appcompat.app.AppCompatActivity;
 
+import org.json.JSONArray;
 import org.json.JSONObject;
 
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Set;
 
 public class VocoQuizDialogActivity extends AppCompatActivity {
     public static final String EXTRA_WORD_ID = "com.harsh.voco.EXTRA_WORD_ID";
@@ -67,9 +70,8 @@ public class VocoQuizDialogActivity extends AppCompatActivity {
     private boolean currentWordSolved = false;
     private boolean wasBackedByBrowseList = false;
 
-    // Ordered pending notification words list (oldest first) + current browse
-    // cursor
-    private final List<JSONObject> browseList = new ArrayList<>();
+    // Fixed in-session pending notification list (oldest first; solved entries remain in place)
+    private final List<JSONObject> sessionList = new ArrayList<>();
     private int currentIndex = -1;
     private boolean isApplyingBrowseUpdate = false;
 
@@ -109,6 +111,7 @@ public class VocoQuizDialogActivity extends AppCompatActivity {
     private LinearLayout layoutBrowseBar;
     private ImageButton btnPrevWord;
     private TextView textBrowsePosition;
+    private TextView textBrowseDone;
     private ImageButton btnNextWord;
     private Button btnBottomAction;
 
@@ -122,6 +125,8 @@ public class VocoQuizDialogActivity extends AppCompatActivity {
     private static final String STATE_TAPPED_NOTIF_ID = "state_tapped_notif_id";
     private static final String STATE_TAPPED_WORD_ID = "state_tapped_word_id";
     private static final String STATE_BACKED_BY_LIST = "state_backed_by_list";
+    private static final String STATE_SESSION_LIST_JSON = "state_session_list_json";
+    private static final String STATE_CURRENT_INDEX = "state_current_index";
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -140,7 +145,8 @@ public class VocoQuizDialogActivity extends AppCompatActivity {
             }
         });
 
-        if (savedInstanceState != null && savedInstanceState.containsKey(STATE_WORD)) {
+        boolean restoredFromState = savedInstanceState != null && savedInstanceState.containsKey(STATE_WORD);
+        if (restoredFromState) {
             wordId = savedInstanceState.getString(STATE_WORD_ID, "");
             wordText = savedInstanceState.getString(STATE_WORD, "Vocabulary");
             correctMeaning = savedInstanceState.getString(STATE_MEANING, "Learning vocabulary practice.");
@@ -151,6 +157,16 @@ public class VocoQuizDialogActivity extends AppCompatActivity {
             tappedNotifId = savedInstanceState.getInt(STATE_TAPPED_NOTIF_ID, notificationId);
             tappedWordId = savedInstanceState.getString(STATE_TAPPED_WORD_ID, wordId);
             wasBackedByBrowseList = savedInstanceState.getBoolean(STATE_BACKED_BY_LIST, false);
+            restoreSessionList(savedInstanceState.getString(STATE_SESSION_LIST_JSON, ""));
+            currentIndex = savedInstanceState.getInt(STATE_CURRENT_INDEX, -1);
+            if (!sessionList.isEmpty()) {
+                if (currentIndex < 0 || currentIndex >= sessionList.size()) {
+                    currentIndex = Math.max(0, Math.min(0, sessionList.size() - 1));
+                }
+                JSONObject restoredItem = sessionList.get(currentIndex);
+                bindItemFields(restoredItem);
+                currentWordSolved = restoredItem.optBoolean("sessionSolved", false);
+            }
         } else {
             readIntentData(getIntent());
             tappedNotifId = notificationId;
@@ -159,19 +175,21 @@ public class VocoQuizDialogActivity extends AppCompatActivity {
 
         isApplyingBrowseUpdate = true;
         try {
-            // Cancel ONLY the specific notification the user tapped; leave others intact in
-            // status bar
-            NotificationManager nm = (NotificationManager) getSystemService(Context.NOTIFICATION_SERVICE);
-            if (nm != null && notificationId != -1) {
-                nm.cancel(notificationId);
-            }
-            if (!VocoAlarmScheduler.isStrictMode(this) && notificationId != -1) {
-                VocoAlarmScheduler.registerPopupTappedNotifId(this, notificationId);
+            if (!restoredFromState) {
+                // Cancel ONLY the specific notification the user tapped; leave others intact in status bar
+                NotificationManager nm = (NotificationManager) getSystemService(Context.NOTIFICATION_SERVICE);
+                if (nm != null && notificationId != -1) {
+                    nm.cancel(notificationId);
+                }
+                if (!VocoAlarmScheduler.isStrictMode(this) && notificationId != -1) {
+                    VocoAlarmScheduler.registerPopupTappedNotifId(this, notificationId);
+                }
+                initSessionFromPending(wordId, notificationId);
+            } else {
+                syncSessionWithNativePending(null, -1, false);
             }
 
-            VocoAlarmScheduler.setOpenQuizWordId(this, wordId);
-            reloadBrowseListAndLocate(wordId, notificationId, false);
-            VocoAlarmScheduler.setOpenQuizWordId(this, wordId);
+            VocoAlarmScheduler.setOpenQuizWordId(this, currentWordSolved ? "" : wordId);
         } finally {
             isApplyingBrowseUpdate = false;
         }
@@ -194,6 +212,8 @@ public class VocoQuizDialogActivity extends AppCompatActivity {
         outState.putInt(STATE_TAPPED_NOTIF_ID, tappedNotifId);
         outState.putString(STATE_TAPPED_WORD_ID, tappedWordId);
         outState.putBoolean(STATE_BACKED_BY_LIST, wasBackedByBrowseList);
+        outState.putString(STATE_SESSION_LIST_JSON, serializeSessionList());
+        outState.putInt(STATE_CURRENT_INDEX, currentIndex);
     }
 
     @Override
@@ -215,9 +235,12 @@ public class VocoQuizDialogActivity extends AppCompatActivity {
                 VocoAlarmScheduler.registerPopupTappedNotifId(this, notificationId);
             }
 
-            VocoAlarmScheduler.setOpenQuizWordId(this, wordId);
-            reloadBrowseListAndLocate(wordId, notificationId, false);
-            VocoAlarmScheduler.setOpenQuizWordId(this, wordId);
+            if (sessionList.isEmpty()) {
+                initSessionFromPending(wordId, notificationId);
+            } else {
+                syncSessionWithNativePending(wordId, notificationId, true);
+            }
+            VocoAlarmScheduler.setOpenQuizWordId(this, currentWordSolved ? "" : wordId);
         } finally {
             isApplyingBrowseUpdate = false;
         }
@@ -270,41 +293,22 @@ public class VocoQuizDialogActivity extends AppCompatActivity {
         if (isFinishing() || isDestroyed() || isApplyingBrowseUpdate)
             return;
         isApplyingBrowseUpdate = true;
-        boolean closed = false;
-        boolean switchedDueToExternalRemoval = false;
-        boolean listShapeChanged = false;
+        boolean stateChanged = false;
         try {
-            String previousWordId = wordId;
-            int prevIdx = currentIndex;
-            int prevTotal = browseList.size();
+            int prevTotal = sessionList.size();
+            boolean prevCurrentSolved = currentWordSolved;
+            int prevUnsolvedCount = countUnsolvedInSession();
 
-            reloadBrowseListAndLocate(wordId, notificationId, true);
+            syncSessionWithNativePending(null, -1, false);
 
-            // If every pending item this popup was backed by got solved/cleared elsewhere
-            // while backgrounded,
-            // close cleanly without showing a stale word.
-            if (wasBackedByBrowseList && browseList.isEmpty() && !currentWordSolved) {
-                VocoAlarmScheduler.clearOpenQuizWordIdIfMatches(this, previousWordId);
-                VocoAlarmScheduler.clearPopupOpenedNotifIds(this);
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
-                    finishAndRemoveTask();
-                } else {
-                    finish();
-                }
-                closed = true;
-                return;
-            }
-
-            switchedDueToExternalRemoval = previousWordId != null && !previousWordId.equals(wordId)
-                    && currentIndex >= 0;
-            listShapeChanged = prevIdx != currentIndex || prevTotal != browseList.size();
-            VocoAlarmScheduler.setOpenQuizWordId(this, wordId);
+            int newUnsolvedCount = countUnsolvedInSession();
+            stateChanged = prevTotal != sessionList.size()
+                    || prevCurrentSolved != currentWordSolved
+                    || prevUnsolvedCount != newUnsolvedCount;
+            VocoAlarmScheduler.setOpenQuizWordId(this, currentWordSolved ? "" : wordId);
         } finally {
             isApplyingBrowseUpdate = false;
         }
-
-        if (closed)
-            return;
 
         if (forceThemeReapply) {
             initThemeAndStyles();
@@ -313,11 +317,7 @@ public class VocoQuizDialogActivity extends AppCompatActivity {
             }
         }
 
-        if (switchedDueToExternalRemoval) {
-            resetToFront();
-            populateCardData();
-        }
-        if (forceThemeReapply || switchedDueToExternalRemoval || listShapeChanged) {
+        if (forceThemeReapply || stateChanged) {
             updateBottomButton();
         }
     }
@@ -357,36 +357,198 @@ public class VocoQuizDialogActivity extends AppCompatActivity {
         }
     }
 
-    /**
-     * Rebuilds browseList fresh from native storage (oldest posted first) and
-     * locates target wordId/notifId.
-     * If target disappeared externally while popup stayed open and list is
-     * non-empty, moves to closest valid index.
-     */
-    private void reloadBrowseListAndLocate(String targetWordId, int targetNotifId, boolean fallbackToNearestIfMissing) {
-        int prevIndex = currentIndex;
-        browseList.clear();
-        browseList.addAll(VocoAlarmScheduler.getOrderedPendingBrowseList(this));
+    private String itemKey(JSONObject item) {
+        if (item == null) return "";
+        String wId = item.optString("wordId", "");
+        if (!wId.isEmpty()) return "w:" + wId;
+        int nId = item.optInt("notifId", -1);
+        return nId != -1 ? ("n:" + nId) : "";
+    }
 
-        if (!browseList.isEmpty()) {
+    private JSONObject cloneSessionItem(JSONObject src, boolean solved) {
+        JSONObject copy = new JSONObject();
+        try {
+            copy.put("wordId", src.optString("wordId", ""));
+            String wText = src.optString("wordText", src.optString("word", ""));
+            copy.put("wordText", wText);
+            copy.put("meaning", src.optString("meaning", ""));
+            copy.put("example", src.optString("example", ""));
+            copy.put("hindiMeaning", src.optString("hindiMeaning", ""));
+            copy.put("hindiExample", src.optString("hindiExample", ""));
+            copy.put("notifId", src.optInt("notifId", -1));
+            copy.put("timestamp", src.optLong("timestamp", 0L));
+            copy.put("sessionSolved", solved);
+        } catch (Exception ignored) {
+        }
+        return copy;
+    }
+
+    private String serializeSessionList() {
+        JSONArray arr = new JSONArray();
+        for (JSONObject obj : sessionList) {
+            if (obj != null) {
+                arr.put(obj);
+            }
+        }
+        return arr.toString();
+    }
+
+    private void restoreSessionList(String rawJson) {
+        sessionList.clear();
+        if (rawJson == null || rawJson.isEmpty()) return;
+        try {
+            JSONArray arr = new JSONArray(rawJson);
+            for (int i = 0; i < arr.length(); i++) {
+                JSONObject obj = arr.optJSONObject(i);
+                if (obj != null) {
+                    sessionList.add(cloneSessionItem(obj, obj.optBoolean("sessionSolved", false)));
+                }
+            }
+        } catch (Exception ignored) {
+        }
+    }
+
+    /**
+     * Builds the fixed session list once on popup open from all unsolved pending notifications,
+     * oldest posted first. Solved entries stay in place for the lifetime of this dialog session.
+     */
+    private void initSessionFromPending(String targetWordId, int targetNotifId) {
+        sessionList.clear();
+        currentIndex = -1;
+        Set<String> seen = new HashSet<>();
+
+        VocoAlarmScheduler.setOpenQuizWordId(this, targetWordId);
+        List<JSONObject> initialPending = VocoAlarmScheduler.getOrderedPendingBrowseList(this);
+        for (JSONObject item : initialPending) {
+            if (item == null) continue;
+            String key = itemKey(item);
+            if (!key.isEmpty() && seen.add(key)) {
+                sessionList.add(cloneSessionItem(item, false));
+            }
+        }
+
+        if (!sessionList.isEmpty()) {
             wasBackedByBrowseList = true;
         }
 
-        int matched = findIndexInBrowseList(browseList, targetWordId, targetNotifId);
+        int matched = findIndexInBrowseList(sessionList, targetWordId, targetNotifId);
         if (matched >= 0) {
             currentIndex = matched;
-            bindItemFields(browseList.get(matched));
+            bindItemFields(sessionList.get(matched));
+            currentWordSolved = false;
             return;
         }
 
-        if (!browseList.isEmpty() && (fallbackToNearestIfMissing || targetWordId == null || targetWordId.isEmpty())) {
-            int safeIdx = Math.max(0, Math.min(Math.max(0, prevIndex), browseList.size() - 1));
-            currentIndex = safeIdx;
-            bindItemFields(browseList.get(safeIdx));
+        if (!sessionList.isEmpty() && (targetWordId == null || targetWordId.isEmpty())) {
+            currentIndex = 0;
+            bindItemFields(sessionList.get(0));
+            currentWordSolved = false;
             return;
         }
 
         currentIndex = -1;
+        currentWordSolved = false;
+    }
+
+    /**
+     * Synchronizes sessionList against live native pending notifications without shrinking or
+     * reordering existing items: items no longer pending are marked solved, new arrivals are
+     * appended to the end (no duplicates), and optional target jumps via onNewIntent are applied.
+     */
+    private void syncSessionWithNativePending(String jumpToWordId, int jumpToNotifId, boolean jumpIfPresent) {
+        if (sessionList.isEmpty()) return;
+
+        // Protect any unsolved currently displayed item in non-strict mode while reading sanitizePendingQueue
+        if (!currentWordSolved && wordId != null && !wordId.isEmpty()) {
+            VocoAlarmScheduler.setOpenQuizWordId(this, wordId);
+        }
+        List<JSONObject> livePending = VocoAlarmScheduler.getOrderedPendingBrowseList(this);
+
+        Set<String> liveKeys = new HashSet<>();
+        for (JSONObject live : livePending) {
+            String key = itemKey(live);
+            if (!key.isEmpty()) {
+                liveKeys.add(key);
+            }
+        }
+
+        Set<String> sessionKeys = new HashSet<>();
+        for (int i = 0; i < sessionList.size(); i++) {
+            JSONObject entry = sessionList.get(i);
+            if (entry == null) continue;
+            String key = itemKey(entry);
+            if (!key.isEmpty()) {
+                sessionKeys.add(key);
+            }
+            if (!entry.optBoolean("sessionSolved", false)) {
+                // If solved or removed elsewhere mid-session, mark as solved in place
+                if (!liveKeys.contains(key)) {
+                    try {
+                        entry.put("sessionSolved", true);
+                    } catch (Exception ignored) {
+                    }
+                    if (i == currentIndex) {
+                        currentWordSolved = true;
+                    }
+                }
+            }
+        }
+
+        for (JSONObject live : livePending) {
+            if (live == null) continue;
+            String key = itemKey(live);
+            if (!key.isEmpty() && sessionKeys.add(key)) {
+                sessionList.add(cloneSessionItem(live, false));
+            }
+        }
+
+        if (jumpIfPresent) {
+            int matched = findIndexInBrowseList(sessionList, jumpToWordId, jumpToNotifId);
+            if (matched >= 0) {
+                currentIndex = matched;
+                JSONObject item = sessionList.get(matched);
+                bindItemFields(item);
+                currentWordSolved = item.optBoolean("sessionSolved", false);
+                return;
+            }
+        }
+
+        if (currentIndex >= 0 && currentIndex < sessionList.size()) {
+            currentWordSolved = sessionList.get(currentIndex).optBoolean("sessionSolved", false);
+        }
+    }
+
+    private int countUnsolvedInSession() {
+        int count = 0;
+        for (JSONObject item : sessionList) {
+            if (item != null && !item.optBoolean("sessionSolved", false)) {
+                count++;
+            }
+        }
+        return count;
+    }
+
+    /**
+     * Finds the next unsolved entry after fromIndex, wrapping to the first earlier unsolved
+     * entry (0 .. fromIndex - 1) if none remain after fromIndex. Returns -1 if all are solved.
+     */
+    private int findNextUnsolvedIndex(int fromIndex) {
+        int size = sessionList.size();
+        if (size == 0) return -1;
+        for (int i = fromIndex + 1; i < size; i++) {
+            JSONObject item = sessionList.get(i);
+            if (item != null && !item.optBoolean("sessionSolved", false)) {
+                return i;
+            }
+        }
+        int end = Math.min(fromIndex, size);
+        for (int i = 0; i < end; i++) {
+            JSONObject item = sessionList.get(i);
+            if (item != null && !item.optBoolean("sessionSolved", false)) {
+                return i;
+            }
+        }
+        return -1;
     }
 
     private int findIndexInBrowseList(List<JSONObject> list, String targetWordId, int targetNotifId) {
@@ -475,6 +637,7 @@ public class VocoQuizDialogActivity extends AppCompatActivity {
         layoutBrowseBar = findViewById(R.id.layout_browse_bar);
         btnPrevWord = findViewById(R.id.btn_prev_word);
         textBrowsePosition = findViewById(R.id.text_browse_position);
+        textBrowseDone = findViewById(R.id.text_browse_done);
         btnNextWord = findViewById(R.id.btn_next_word);
 
         btnBottomAction = findViewById(R.id.btn_bottom_action);
@@ -527,18 +690,23 @@ public class VocoQuizDialogActivity extends AppCompatActivity {
     }
 
     /**
-     * Updates bottom button ("Next"/"Close"), header position chip, and
-     * Previous/Forward arrows
-     * from the current ordered pending notification list.
+     * Updates bottom button ("Next"/"Close"), fixed-total position row, "Done" badge,
+     * arrow visibility, and header "N left" chip.
      */
     public void updateBottomButton() {
         boolean isStrict = VocoAlarmScheduler.isStrictMode(this);
-        int totalPending = browseList.size();
-        int otherPending = (currentIndex >= 0 && totalPending > 0)
-                ? (totalPending - 1)
-                : (isStrict
-                        ? VocoAlarmScheduler.getOtherStrictPendingCount(this, wordId)
-                        : VocoAlarmScheduler.getOtherPendingNotificationCount(this, wordId));
+        int sessionSize = sessionList.size();
+        int nextUnsolvedIdx = (currentIndex >= 0 && currentIndex < sessionSize)
+                ? findNextUnsolvedIndex(currentIndex)
+                : -1;
+        boolean hasSession = sessionSize > 0 && currentIndex >= 0 && currentIndex < sessionSize;
+        boolean isCurrentDone = hasSession && sessionList.get(currentIndex).optBoolean("sessionSolved", false);
+
+        int otherPendingLegacy = isStrict
+                ? VocoAlarmScheduler.getOtherStrictPendingCount(this, wordId)
+                : VocoAlarmScheduler.getOtherPendingNotificationCount(this, wordId);
+        boolean shouldShowNext = hasSession ? (nextUnsolvedIdx >= 0) : (otherPendingLegacy > 0);
+
         float density = getResources().getDisplayMetrics().density;
         if (currentTheme == null) {
             currentTheme = VocoTheme.get(VocoAlarmScheduler.getSelectedTheme(this));
@@ -548,39 +716,41 @@ public class VocoQuizDialogActivity extends AppCompatActivity {
             btnBottomAction.setBackground(
                     VocoTheme.createButtonDrawable(currentTheme.accent, currentTheme.accentHover, 12f, density));
             btnBottomAction.setTextColor(Color.WHITE);
-            btnBottomAction.setText(otherPending > 0 ? "Next" : "Close");
+            btnBottomAction.setText(shouldShowNext ? "Next" : "Close");
         }
 
-        // Previous / Forward arrows & centered position row (only visible when 2+
-        // pending words exist)
+        // Fixed-session position row + arrows + "Done" pill (visible whenever 2+ items exist in session)
         if (layoutBrowseBar != null && btnPrevWord != null && btnNextWord != null && textBrowsePosition != null) {
-            if (totalPending >= 2 && currentIndex >= 0) {
+            if (sessionSize >= 2 && currentIndex >= 0) {
                 boolean hasPrev = currentIndex > 0;
-                boolean hasNext = currentIndex < totalPending - 1;
+                boolean hasNext = currentIndex < sessionSize - 1;
                 layoutBrowseBar.setVisibility(View.VISIBLE);
                 btnPrevWord.setVisibility(hasPrev ? View.VISIBLE : View.INVISIBLE);
                 btnPrevWord.setEnabled(hasPrev);
                 btnNextWord.setVisibility(hasNext ? View.VISIBLE : View.INVISIBLE);
                 btnNextWord.setEnabled(hasNext);
-                textBrowsePosition.setText((currentIndex + 1) + " of " + totalPending);
+                textBrowsePosition.setText((currentIndex + 1) + " of " + sessionSize);
+                if (textBrowseDone != null) {
+                    textBrowseDone.setVisibility(isCurrentDone ? View.VISIBLE : View.GONE);
+                }
             } else {
                 layoutBrowseBar.setVisibility(View.GONE);
                 btnPrevWord.setVisibility(View.INVISIBLE);
                 btnPrevWord.setEnabled(false);
                 btnNextWord.setVisibility(View.INVISIBLE);
                 btnNextWord.setEnabled(false);
+                if (textBrowseDone != null) {
+                    textBrowseDone.setVisibility(View.GONE);
+                }
             }
         }
 
+        // Header badge always shows real remaining unsolved count ("N left") separately from position text
         if (isStrict) {
             VocoAlarmScheduler.StrictCounts counts = VocoAlarmScheduler.getStrictCounts(this);
-            int totalLeft = totalPending > 0 ? Math.max(totalPending, counts.totalUnsolved) : counts.totalUnsolved;
+            int totalLeft = counts.totalUnsolved;
             if (textPendingBadge != null) {
-                if (totalPending >= 2 && currentIndex >= 0) {
-                    textPendingBadge.setVisibility(View.VISIBLE);
-                    textPendingBadge.setText((currentIndex + 1) + " of " + totalPending + " left");
-                    textPendingBadge.setTextColor(currentTheme.textMuted);
-                } else if (totalLeft > 0) {
+                if (totalLeft > 0) {
                     textPendingBadge.setVisibility(View.VISIBLE);
                     textPendingBadge.setText(totalLeft + " left");
                     textPendingBadge.setTextColor(currentTheme.textMuted);
@@ -594,8 +764,7 @@ public class VocoQuizDialogActivity extends AppCompatActivity {
                     textPendingSubBadge.setVisibility(View.VISIBLE);
                     textPendingSubBadge.setText(detail);
                     textPendingSubBadge.setTextColor(currentTheme.textMuted);
-                    // Hide second line cleanly if it truncates on narrow screens or extra-large
-                    // fonts
+                    // Hide second line cleanly if it truncates on narrow screens or extra-large fonts
                     textPendingSubBadge.post(() -> {
                         android.text.Layout l = textPendingSubBadge.getLayout();
                         if (l != null && l.getEllipsisCount(0) > 0) {
@@ -610,14 +779,13 @@ public class VocoQuizDialogActivity extends AppCompatActivity {
             if (textPendingSubBadge != null) {
                 textPendingSubBadge.setVisibility(View.GONE);
             }
+            int realLeft = hasSession
+                    ? countUnsolvedInSession()
+                    : (otherPendingLegacy + (currentWordSolved ? 0 : 1));
             if (textPendingBadge != null) {
-                if (totalPending >= 2 && currentIndex >= 0) {
+                if (realLeft > 0) {
                     textPendingBadge.setVisibility(View.VISIBLE);
-                    textPendingBadge.setText((currentIndex + 1) + " of " + totalPending + " left");
-                    textPendingBadge.setTextColor(currentTheme.textMuted);
-                } else if (otherPending > 0) {
-                    textPendingBadge.setVisibility(View.VISIBLE);
-                    textPendingBadge.setText((otherPending + 1) + " left");
+                    textPendingBadge.setText(realLeft + " left");
                     textPendingBadge.setTextColor(currentTheme.textMuted);
                 } else {
                     textPendingBadge.setVisibility(View.GONE);
@@ -627,52 +795,33 @@ public class VocoQuizDialogActivity extends AppCompatActivity {
     }
 
     /**
-     * Browses Previous (-1) or Forward (+1) through pending notification words
-     * WITHOUT solving or
-     * cancelling any notifications. Refreshes list fresh from native storage on
-     * every step.
+     * Browses Previous (-1) or Forward (+1) through the fixed session list (including solved
+     * entries marked "Done") without solving or cancelling any notifications.
      */
     private void browsePendingWord(int delta) {
-        if (delta == 0)
+        if (delta == 0 || isFinishing() || isDestroyed())
             return;
 
         isApplyingBrowseUpdate = true;
         try {
-            List<JSONObject> latest = VocoAlarmScheduler.getOrderedPendingBrowseList(this);
-            browseList.clear();
-            browseList.addAll(latest);
-
-            if (browseList.isEmpty()) {
-                currentIndex = -1;
+            if (sessionList.isEmpty()) {
                 updateBottomButton();
                 return;
             }
 
-            int resolvedIndex = findIndexInBrowseList(browseList, wordId, notificationId);
-            if (resolvedIndex < 0) {
-                // Current word disappeared externally; clamp cleanly to valid range without
-                // crashing
-                int fallbackIdx = Math.max(0, Math.min(Math.max(0, currentIndex), browseList.size() - 1));
-                currentIndex = fallbackIdx;
-                bindItemFields(browseList.get(fallbackIdx));
-                VocoAlarmScheduler.setOpenQuizWordId(this, wordId);
-                resetToFront();
-                populateCardData();
-                updateBottomButton();
-                return;
-            }
+            syncSessionWithNativePending(null, -1, false);
 
-            int targetIndex = resolvedIndex + delta;
-            if (targetIndex < 0 || targetIndex >= browseList.size()) {
-                currentIndex = resolvedIndex;
+            int targetIndex = currentIndex + delta;
+            if (targetIndex < 0 || targetIndex >= sessionList.size()) {
                 updateBottomButton();
                 return;
             }
 
             currentIndex = targetIndex;
-            currentWordSolved = false;
-            bindItemFields(browseList.get(targetIndex));
-            VocoAlarmScheduler.setOpenQuizWordId(this, wordId);
+            JSONObject targetItem = sessionList.get(targetIndex);
+            bindItemFields(targetItem);
+            currentWordSolved = targetItem.optBoolean("sessionSolved", false);
+            VocoAlarmScheduler.setOpenQuizWordId(this, currentWordSolved ? "" : wordId);
 
             resetToFront();
             populateCardData();
@@ -837,28 +986,75 @@ public class VocoQuizDialogActivity extends AppCompatActivity {
     }
 
     /**
-     * Solves ONLY the currently shown word, rebuilds the pending list from native
-     * storage,
-     * and opens the next sensible pending word (or closes if none remain).
+     * Handles bottom "Next"/"Close" click using the fixed session list:
+     * - If current entry is unsolved, solves it once, marks it solved in place, and moves to
+     *   the next unsolved entry (wrapping to the first earlier unsolved entry if needed).
+     * - If current entry is already marked solved ("Done"), never re-solves it and simply
+     *   advances to the next unsolved entry.
+     * - Closes only when no unsolved entry remains anywhere in the session.
      */
     private void solveCurrentAndAdvanceOrClose() {
+        if (isFinishing() || isDestroyed())
+            return;
+
         isApplyingBrowseUpdate = true;
         try {
-            String solvedWordId = wordId;
-            int solvedNotifId = notificationId;
-            int prevIndex = currentIndex;
-
-            // Capture preferred next ID before solving so removal keeps browse position
-            // intuitive
-            String preferredNextWordId = "";
-            if (prevIndex >= 0 && prevIndex + 1 < browseList.size()) {
-                preferredNextWordId = browseList.get(prevIndex + 1).optString("wordId", "");
-            } else if (prevIndex - 1 >= 0 && prevIndex - 1 < browseList.size()) {
-                preferredNextWordId = browseList.get(prevIndex - 1).optString("wordId", "");
+            if (sessionList.isEmpty() || currentIndex < 0 || currentIndex >= sessionList.size()) {
+                solveStandaloneWordAndClose();
+                return;
             }
 
-            currentWordSolved = true;
+            int prevIndex = currentIndex;
+            JSONObject currentItem = sessionList.get(prevIndex);
+            boolean alreadySolved = currentItem != null && currentItem.optBoolean("sessionSolved", false);
 
+            if (!alreadySolved && currentItem != null) {
+                String solvedWordId = currentItem.optString("wordId", wordId);
+                int solvedNotifId = currentItem.optInt("notifId", notificationId);
+                try {
+                    currentItem.put("sessionSolved", true);
+                } catch (Exception ignored) {
+                }
+                currentWordSolved = true;
+
+                if (VocoAlarmScheduler.isStrictMode(this)) {
+                    VocoAlarmScheduler.markStrictWordSolved(this, solvedWordId);
+                } else {
+                    VocoAlarmScheduler.removePendingNotification(this, solvedNotifId, solvedWordId);
+                    NotificationManager nm = (NotificationManager) getSystemService(Context.NOTIFICATION_SERVICE);
+                    if (nm != null && solvedNotifId != -1) {
+                        nm.cancel(solvedNotifId);
+                    }
+                }
+                syncSessionWithNativePending(null, -1, false);
+            }
+
+            int nextUnsolvedIdx = findNextUnsolvedIndex(prevIndex);
+            if (nextUnsolvedIdx < 0) {
+                closeCompletedSession();
+                return;
+            }
+
+            currentIndex = nextUnsolvedIdx;
+            JSONObject nextItem = sessionList.get(nextUnsolvedIdx);
+            bindItemFields(nextItem);
+            currentWordSolved = nextItem.optBoolean("sessionSolved", false);
+            VocoAlarmScheduler.setOpenQuizWordId(this, currentWordSolved ? "" : wordId);
+
+            resetToFront();
+            populateCardData();
+            playBrowseSlideAnimation(nextUnsolvedIdx >= prevIndex ? 1 : -1);
+            updateBottomButton();
+        } finally {
+            isApplyingBrowseUpdate = false;
+        }
+    }
+
+    private void solveStandaloneWordAndClose() {
+        String solvedWordId = wordId;
+        int solvedNotifId = notificationId;
+        if (!currentWordSolved) {
+            currentWordSolved = true;
             if (VocoAlarmScheduler.isStrictMode(this)) {
                 VocoAlarmScheduler.markStrictWordSolved(this, solvedWordId);
             } else {
@@ -868,44 +1064,30 @@ public class VocoQuizDialogActivity extends AppCompatActivity {
                     nm.cancel(solvedNotifId);
                 }
             }
+        }
+        List<JSONObject> remaining = VocoAlarmScheduler.getOrderedPendingBrowseList(this);
+        if (remaining.isEmpty()) {
+            closeCompletedSession();
+            return;
+        }
+        // New notification arrived while standalone card was displayed
+        initSessionFromPending(remaining.get(0).optString("wordId", ""), remaining.get(0).optInt("notifId", -1));
+        VocoAlarmScheduler.setOpenQuizWordId(this, wordId);
+        resetToFront();
+        populateCardData();
+        playBrowseSlideAnimation(1);
+        updateBottomButton();
+    }
 
-            List<JSONObject> remaining = VocoAlarmScheduler.getOrderedPendingBrowseList(this);
-            browseList.clear();
-            browseList.addAll(remaining);
-
-            if (browseList.isEmpty()) {
-                currentIndex = -1;
-                VocoAlarmScheduler.clearOpenQuizWordIdIfMatches(this, solvedWordId);
-                VocoAlarmScheduler.clearPopupOpenedNotifIds(this);
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
-                    finishAndRemoveTask();
-                } else {
-                    finish();
-                }
-                return;
-            }
-
-            int nextIdx = -1;
-            if (!preferredNextWordId.isEmpty()) {
-                nextIdx = findIndexInBrowseList(browseList, preferredNextWordId, -1);
-            }
-            if (nextIdx < 0) {
-                nextIdx = (prevIndex >= 0)
-                        ? Math.max(0, Math.min(prevIndex, browseList.size() - 1))
-                        : 0;
-            }
-
-            currentIndex = nextIdx;
-            currentWordSolved = false;
-            bindItemFields(browseList.get(nextIdx));
-            VocoAlarmScheduler.setOpenQuizWordId(this, wordId);
-
-            resetToFront();
-            populateCardData();
-            playBrowseSlideAnimation(1);
-            updateBottomButton();
-        } finally {
-            isApplyingBrowseUpdate = false;
+    private void closeCompletedSession() {
+        currentIndex = -1;
+        VocoAlarmScheduler.clearOpenQuizWordIdIfMatches(this, wordId);
+        VocoAlarmScheduler.setOpenQuizWordId(this, "");
+        VocoAlarmScheduler.clearPopupOpenedNotifIds(this);
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
+            finishAndRemoveTask();
+        } else {
+            finish();
         }
     }
 
@@ -958,24 +1140,31 @@ public class VocoQuizDialogActivity extends AppCompatActivity {
         }
     }
 
+    private boolean isSessionWordSolved(String targetWordId) {
+        if (targetWordId == null || targetWordId.isEmpty()) return false;
+        for (JSONObject item : sessionList) {
+            if (item != null && targetWordId.equals(item.optString("wordId", ""))) {
+                return item.optBoolean("sessionSolved", false);
+            }
+        }
+        return false;
+    }
+
     private void dismissQuiz() {
         isApplyingBrowseUpdate = true;
         try {
             VocoAlarmScheduler.clearOpenQuizWordIdIfMatches(this, wordId);
+            VocoAlarmScheduler.setOpenQuizWordId(this, "");
             if (VocoAlarmScheduler.isStrictMode(this)) {
-                if (currentWordSolved) {
-                    VocoAlarmScheduler.markStrictWordSolved(this, wordId);
-                } else {
-                    // In Strict mode, leaving without completing Next/Close keeps all words
-                    // unsolved.
-                    // Reconcile/re-post to ensure active shade notifications remain present.
-                    VocoAlarmScheduler.reconcileStrictNotifications(this);
-                }
+                // Any solved entries already invoked markStrictWordSolved when Next was pressed;
+                // reconcile so all still-unsolved pending words remain active in the shade.
+                VocoAlarmScheduler.reconcileStrictNotifications(this);
             } else {
-                // In non-strict mode, leave any un-tapped shade notifications queued intact
-                // while cleaning up
-                // tapped notifications whose drawer entries were cancelled on open.
-                VocoAlarmScheduler.cleanupPopupOpenedEntriesOnDismiss(this, tappedNotifId, tappedWordId);
+                // In non-strict mode, leave untouched shade notifications intact while cleaning up
+                // any unsolved tapped notification whose drawer entry was cancelled on open.
+                int cleanupNotifId = isSessionWordSolved(tappedWordId) ? -1 : tappedNotifId;
+                String cleanupWordId = isSessionWordSolved(tappedWordId) ? "" : tappedWordId;
+                VocoAlarmScheduler.cleanupPopupOpenedEntriesOnDismiss(this, cleanupNotifId, cleanupWordId);
             }
 
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {

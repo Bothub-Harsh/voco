@@ -275,19 +275,40 @@
                     android:src="@drawable/ic_chevron_left"
                     android:visibility="invisible" />
 
-                <TextView
-                    android:id="@+id/text_browse_position"
+                <LinearLayout
+                    android:id="@+id/layout_browse_center"
                     android:layout_width="0dp"
                     android:layout_height="wrap_content"
                     android:layout_weight="1"
-                    android:ellipsize="end"
                     android:gravity="center"
-                    android:maxLines="1"
-                    android:paddingHorizontal="8dp"
-                    android:text="1 of 1"
-                    android:textColor="#64748B"
-                    android:textSize="12sp"
-                    android:textStyle="bold" />
+                    android:orientation="horizontal"
+                    android:paddingHorizontal="6dp">
+
+                    <TextView
+                        android:id="@+id/text_browse_position"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:ellipsize="end"
+                        android:maxLines="1"
+                        android:text="1 of 1"
+                        android:textColor="#64748B"
+                        android:textSize="12sp"
+                        android:textStyle="bold" />
+
+                    <TextView
+                        android:id="@+id/text_browse_done"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:layout_marginStart="6dp"
+                        android:maxLines="1"
+                        android:paddingHorizontal="8dp"
+                        android:paddingVertical="2dp"
+                        android:text="Done"
+                        android:textColor="#4F46E5"
+                        android:textSize="10sp"
+                        android:textStyle="bold"
+                        android:visibility="gone" />
+                </LinearLayout>
 
                 <ImageButton
                     android:id="@+id/btn_next_word"

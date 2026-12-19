@@ -326,6 +326,11 @@ public class VocoTheme {
         if (textBrowsePosition != null) {
             textBrowsePosition.setTextColor(textSecondary);
         }
+        TextView textBrowseDone = activity.findViewById(R.id.text_browse_done);
+        if (textBrowseDone != null) {
+            textBrowseDone.setBackground(createRoundedDrawable(accentSoft, accentBorder, 1f, 10f, density));
+            textBrowseDone.setTextColor(accent);
+        }
 
         // 16. Bottom Action Button (Next / Close)
         Button btnBottomAction = activity.findViewById(R.id.btn_bottom_action);
